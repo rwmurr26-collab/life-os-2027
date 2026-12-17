@@ -1,6 +1,6 @@
 // Offline support: keep a cached copy of the app shell.
-const CACHE = 'lifeos-v4';
-const ASSETS = ['./', 'index.html', 'styles.css?v=4', 'app.js?v=4', 'manifest.webmanifest',
+const CACHE = 'lifeos-v5';
+const ASSETS = ['./', 'index.html', 'styles.css?v=5', 'app.js?v=5', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

@@ -2,7 +2,7 @@
 /* 2027 Life OS: a small offline-first planner. All data lives in this device's localStorage. */
 
 const YEAR = 2027;
-const APP_VERSION = '1.2';
+const APP_VERSION = '1.3';
 const BACKUP_EVERY_DAYS = 7;
 const KEY = 'lifeos2027';
 const AREAS = ['Health', 'Career', 'Money', 'Relationships', 'Growth', 'Fun', 'Other'];
@@ -177,7 +177,7 @@ function lastBackupText() {
 }
 function backupReminder() {
   if (!backupDue()) return '';
-  return `<div class="card" style="border-color:rgba(251,191,36,.45);background:rgba(251,191,36,.08)">
+  return `<div class="card" style="border-color:rgba(255,101,116,.5);background:rgba(255,101,116,.07)">
     <div class="row" style="align-items:flex-start"><span style="font-size:22px">☁️</span><div class="grow">
       <div class="title">Time to back up</div>
       <div class="muted">${lastBackupText()} Your data lives only on this phone. Tap Back up now, then choose “Save to Files” → iCloud Drive.</div></div></div>
@@ -214,7 +214,7 @@ const VIEWS = {
     const tk = dkey(t);
     const habits = `<div class="card"><h3>Today's habits</h3>${S.habits.length ? `<ul class="list">${S.habits.map(h =>
       `<li><button class="check ${h.days[tk] ? 'on' : ''}" data-act="toggleHabit" data-id="${h.id}" aria-label="Toggle">✓</button>
-       <div class="grow">${esc(h.name)}</div><span class="pill">🔥 ${habitStreak(h)}</span></li>`).join('')}</ul>`
+       <div class="grow">${esc(h.name)}</div><span class="pill blue">🔥 ${habitStreak(h)}</span></li>`).join('')}</ul>`
       : `<div class="empty">No habits yet. <a href="#" data-act="goto" data-id="habits">Add one</a></div>`}</div>`;
 
     const allMs = S.goals.flatMap(g => g.milestones || []);
@@ -337,7 +337,7 @@ const VIEWS = {
         <button class="primary" data-act="addBook">+ Book</button></div>${bar(pct(done, goal), 'blue')}</div>
       <div class="seg">${Object.entries(labels).map(([k, l]) => `<button class="${k === f ? 'on' : ''}" data-act="bookFilter" data-id="${k}">${l} (${S.books.filter(b => b.status === k).length})</button>`).join('')}</div>
       <div class="card">${list.length ? `<ul class="list">${list.map(b => `<li><div class="grow tap" data-act="editBook" data-id="${b.id}">
-          <div class="title">${esc(b.title)}</div><div class="muted">${esc(b.author || '')}${b.status === 'done' && b.finished ? ` · ${fmtDate(b.finished)}` : ''}${b.rating ? ` · ${'★'.repeat(b.rating)}` : ''}</div></div>
+          <div class="title">${esc(b.title)}</div><div class="muted">${esc(b.author || '')}${b.status === 'done' && b.finished ? ` · ${fmtDate(b.finished)}` : ''}${b.rating ? ` · <span style="color:var(--coral)">${'★'.repeat(b.rating)}</span>` : ''}</div></div>
           ${b.status === 'want' ? `<button class="secondary" data-act="bookStart" data-id="${b.id}">Start</button>` : ''}
           ${b.status === 'reading' ? `<button class="secondary" data-act="bookFinish" data-id="${b.id}">Finished</button>` : ''}</li>`).join('')}</ul>`
         : `<div class="empty">No books here yet.</div>`}</div>`;

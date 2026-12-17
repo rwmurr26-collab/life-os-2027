@@ -1,7 +1,9 @@
 :root {
-  --bg: #0b1120; --card: #111827; --card2: #1f2937; --line: #374151;
-  --text: #f9fafb; --muted: #9ca3af; --accent: #34d399; --accent2: #60a5fa;
-  --warn: #fbbf24; --bad: #f87171;
+  /* Palette: Graphite #222526, Mist Blue #CCDCEF, Coral Pink #FF6574 (used sparingly for highlights) */
+  --graphite: #222526; --mist: #CCDCEF; --coral: #FF6574;
+  --bg: #1a1c1d; --card: #222526; --card2: #2f3335; --line: #464c4f;
+  --text: #eef3f9; --muted: #9aa4af; --accent: var(--mist); --accent2: var(--coral); --on-accent: #222526;
+  --warn: var(--coral); --bad: var(--coral);
   --safe-top: env(safe-area-inset-top); --safe-bottom: env(safe-area-inset-bottom);
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -12,18 +14,18 @@ body { padding-top: calc(56px + var(--safe-top)); padding-bottom: calc(72px + va
 .topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 5;
   padding: var(--safe-top) 16px 0; height: calc(56px + var(--safe-top));
   display: flex; align-items: center; justify-content: space-between;
-  background: rgba(11,17,32,.92); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  background: rgba(26,28,29,.92); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--card2); }
 .topbar h1 { font-size: 20px; margin: 0; }
 .icon-btn { background: none; border: 0; color: var(--muted); font-size: 22px; padding: 8px; }
 
 .tabbar { position: fixed; bottom: 0; left: 0; right: 0; z-index: 5; display: flex;
-  padding-bottom: var(--safe-bottom); background: rgba(17,24,39,.96);
+  padding-bottom: var(--safe-bottom); background: rgba(34,37,38,.96);
   backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-top: 1px solid var(--card2); }
 .tabbar button { flex: 1; background: none; border: 0; color: var(--muted);
   font-size: 10.5px; padding: 8px 0 6px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .tabbar button span { font-size: 20px; filter: grayscale(1); opacity: .7; }
-.tabbar button.active { color: var(--accent); }
+.tabbar button.active { color: var(--coral); }
 .tabbar button.active span { filter: none; opacity: 1; }
 
 main { padding: 12px 14px 24px; max-width: 640px; margin: 0 auto; }
@@ -50,19 +52,19 @@ main { padding: 12px 14px 24px; max-width: 640px; margin: 0 auto; }
 
 .check { width: 28px; height: 28px; flex: none; border-radius: 50%; border: 2px solid var(--line);
   background: none; color: transparent; font-size: 16px; display: grid; place-items: center; padding: 0; }
-.check.on { background: var(--accent); border-color: var(--accent); color: #062e21; }
+.check.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 
 .week { display: flex; gap: 4px; }
 .week button { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--card2); color: var(--muted); font-size: 11px; padding: 0; }
-.week button.on { background: var(--accent); border-color: var(--accent); color: #062e21; font-weight: 700; }
+.week button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
 .week button.today { outline: 2px solid var(--accent2); outline-offset: 1px; }
 
 .pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--card2); color: var(--muted); white-space: nowrap; }
-.pill.green { background: rgba(52,211,153,.15); color: var(--accent); }
-.pill.blue { background: rgba(96,165,250,.15); color: var(--accent2); }
+.pill.green { background: rgba(204,220,239,.14); color: var(--mist); }
+.pill.blue { background: rgba(255,101,116,.14); color: var(--coral); }
 
-button.primary, .modal-actions button[type=submit] { background: var(--accent); color: #062e21; border: 0;
+button.primary, .modal-actions button[type=submit] { background: var(--accent); color: var(--on-accent); border: 0;
   border-radius: 12px; padding: 12px 16px; font-weight: 700; font-size: 16px; }
 button.secondary { background: var(--card2); color: var(--text); border: 0; border-radius: 12px; padding: 12px 16px; font-size: 16px; }
 button.danger { background: none; color: var(--bad); border: 0; font-size: 16px; padding: 12px 0; }
@@ -88,5 +90,5 @@ dialog h2 { margin: 0; font-size: 19px; outline: none; }
 .spacer { flex: 1; }
 .scale { display: flex; gap: 4px; }
 .scale button { flex: 1; padding: 10px 0; border-radius: 8px; border: 1px solid var(--line); background: var(--card2); color: var(--text); font-size: 15px; }
-.scale button.on { background: var(--accent2); border-color: var(--accent2); color: #0b1120; font-weight: 700; }
-.banner { background: linear-gradient(135deg, rgba(52,211,153,.18), rgba(96,165,250,.18)); border-color: rgba(96,165,250,.35); }
+.scale button.on { background: var(--accent2); border-color: var(--accent2); color: #fff; font-weight: 700; }
+.banner { background: linear-gradient(135deg, rgba(204,220,239,.16), rgba(255,101,116,.10)); border-color: rgba(204,220,239,.28); }
