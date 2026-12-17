@@ -2,6 +2,7 @@
 /* 2027 Life OS: a small offline-first planner. All data lives in this device's localStorage. */
 
 const YEAR = 2027;
+const APP_VERSION = '1.1';
 const KEY = 'lifeos2027';
 const AREAS = ['Health', 'Career', 'Money', 'Relationships', 'Growth', 'Fun', 'Other'];
 const WORKOUT_TYPES = ['Strength', 'Run', 'Walk', 'Cycle', 'Swim', 'Yoga', 'Sports', 'HIIT', 'Other'];
@@ -324,7 +325,8 @@ const VIEWS = {
         <button class="secondary" style="flex:1" data-act="import">Import backup</button></div>
         <input type="file" id="importFile" accept="application/json,.json" hidden></div>
       <div class="card"><h3>Install on iPhone</h3><div class="muted">Open this page in Safari, tap the Share button, then “Add to Home Screen”. It will open full screen and work offline, like a regular app.</div></div>
-      <div class="card"><button class="danger" data-act="reset">Erase all data</button></div>`;
+      <div class="card"><button class="danger" data-act="reset">Erase all data</button></div>
+      <div class="empty">Version ${APP_VERSION}</div>`;
   },
 };
 
@@ -522,6 +524,17 @@ const ACTIONS = {
 render();
 // Re-render when returning to the app (e.g. a new day began while it sat in the background).
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !modal.open) render(); });
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  // When a new version takes over, reload once so the new code is used right away.
+  let reloaded = false;
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !reloaded && !modal.open) { reloaded = true; location.reload(); }
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => {
+    r.update();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update(); });
+  });
+}
 // Ask the browser not to evict our data.
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
