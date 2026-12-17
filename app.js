@@ -2,7 +2,7 @@
 /* 2027 Life OS: a small offline-first planner. All data lives in this device's localStorage. */
 
 const YEAR = 2027;
-const APP_VERSION = '1.5';
+const APP_VERSION = '1.6';
 const BACKUP_EVERY_DAYS = 7;
 const KEY = 'lifeos2027';
 const AREAS = ['Health', 'Career', 'Money', 'Relationships', 'Growth', 'Fun', 'Other'];
@@ -551,6 +551,9 @@ const ACTIONS = {
 };
 
 // ---------- boot ----------
+// iOS ignores some zoom settings, so block pinch zoom directly (double-tap zoom is off via touch-action in the CSS).
+['gesturestart', 'gesturechange', 'gestureend'].forEach(ev => document.addEventListener(ev, e => e.preventDefault(), { passive: false }));
+document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
 render();
 // Re-render when returning to the app (e.g. a new day began while it sat in the background).
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !modal.open) render(); });

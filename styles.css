@@ -103,3 +103,7 @@ dialog { overflow-y: auto; overscroll-behavior: contain; }
 .field input, .field select, .field textarea { display: block; min-width: 0; max-width: 100%; }
 .field input[type=date] { -webkit-appearance: none; appearance: none; min-height: 46px; text-align: left; }
 .field input[type=date]::-webkit-date-and-time-value { text-align: left; }
+
+/* No zooming: block double-tap and pinch zoom everywhere. */
+html, body, body * { touch-action: pan-y; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
