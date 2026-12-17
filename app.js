@@ -2,7 +2,7 @@
 /* 2027 Life OS: a small offline-first planner. All data lives in this device's localStorage. */
 
 const YEAR = 2027;
-const APP_VERSION = '2.0';
+const APP_VERSION = '2.1';
 const BACKUP_EVERY_DAYS = 7;
 const KEY = 'lifeos2027';
 const AREAS = ['Health', 'Career', 'Money', 'Relationships', 'Growth', 'Fun', 'Other'];
@@ -171,6 +171,7 @@ function metricPct(g) {
 }
 function msPct(g) { const ms = g.milestones || []; return ms.length ? pct(ms.filter(m => m.done).length, ms.length) : null; }
 function goalProgress(g) {
+  if (g.done) return 100;
   if (hasMetric(g)) return metricPct(g);
   const m = msPct(g); return m === null ? 0 : m;
 }
@@ -179,7 +180,7 @@ function daysLeft(g) { return Math.round((parseKey(goalDeadline(g)) - today()) /
 // Expected progress = share of the time between Jan 1 (or the goal's start) and its deadline that has passed.
 function goalStatus(g) {
   const p = goalProgress(g);
-  if (p >= 100) return ['Done', 'green'];
+  if (g.done || p >= 100) return ['Done', 'green'];
   const start = new Date(YEAR, 0, 1), end = parseKey(goalDeadline(g)), t = today();
   if (t < start) return ['Not started', ''];
   const expected = pct(t - start, end - start);
@@ -244,7 +245,8 @@ function dayLog(k) {
   const books = S.books.filter(b => b.status === 'done' && b.finished === k);
   const review = S.reviews.find(r => r.week === dkey(weekStart(parseKey(k))));
   const journal = journalFor(k);
-  return { habits, workouts, tx, books, review, journal };
+  const goalsDone = S.goals.filter(g => g.done && g.doneDate === k);
+  return { habits, workouts, tx, books, review, journal, goalsDone };
 }
 function dayLogCard(k) {
   const d = parseKey(k), L = dayLog(k), future = d > today();
@@ -269,6 +271,7 @@ function dayLogCard(k) {
        ${x.type === 'expense' ? `<div class="muted">${esc(catName(x.catId))}</div>` : ''}</div>
        <b style="color:${x.type === 'income' ? 'var(--mist)' : 'var(--text)'}">${x.type === 'income' ? '+' : '−'}${money(x.amount)}</b></li>`).join('')}</ul>`);
   }
+  if (L.goalsDone.length) out += sec('🎯 Goal completed', L.goalsDone.map(g => `<div class="tap" style="padding:4px 0" data-act="openGoal" data-id="${g.id}">🎉 ${esc(g.title)}</div>`).join(''));
   if (L.books.length) out += sec('📚 Finished reading', L.books.map(b => `<div style="padding:4px 0">${esc(b.title)}${b.author ? ` <span class="muted">· ${esc(b.author)}</span>` : ''}</div>`).join(''));
   if (L.review && d.getDay() === 0) out += sec('🗓️ Weekly check-in', `<div class="tap" data-act="review" data-id="${L.review.week}">Week scored <b>${L.review.score}/10</b>${L.review.focus ? `<div class="muted">Focus: ${esc(L.review.focus)}</div>` : ''}</div>`);
   if (future && !L.habits.length) out = `<div class="muted" style="margin-top:8px">This day hasn't happened yet.</div>`;
@@ -404,11 +407,13 @@ const VIEWS = {
       <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
         ${today() < new Date(YEAR, 0, 1) ? `<span class="pill">Tracking starts Jan 1</span>` : `<span class="pill green">✓ ${onTrack} on track</span>${behind ? `<span class="pill blue">⚠︎ ${behind} need attention</span>` : ''}`}</div></div>
       ${areas.length > 1 ? `<div class="chips">${['All', ...areas].map(a => `<button class="${a === f ? 'on' : ''}" data-act="goalFilter" data-id="${a}">${a === 'All' ? 'All' : AREA_ICONS[a] + ' ' + a}</button>`).join('')}</div>` : ''}`;
-    const sections = AREAS.filter(a => shown.some(g => g.area === a)).map(area => {
-      const gs = shown.filter(g => g.area === area);
+    const open = shown.filter(g => !g.done), done = shown.filter(g => g.done);
+    const sections = AREAS.filter(a => open.some(g => g.area === a)).map(area => {
+      const gs = open.filter(g => g.area === area);
       return `<div class="section-head"><span>${AREA_ICONS[area]} ${area}</span><span class="muted">${gs.length}</span></div>` + gs.map(goalCard).join('');
     }).join('');
-    return overview + sections + `<button class="primary add" style="margin-top:4px" data-act="addGoal">+ Add a goal</button>`;
+    const completed = done.length ? `<div class="section-head"><span>✅ Completed</span><span class="muted">${done.length}</span></div>` + done.map(goalCard).join('') : '';
+    return overview + sections + completed + `<button class="primary add" style="margin-top:4px" data-act="addGoal">+ Add a goal</button>`;
   },
 
   goal() {
@@ -430,8 +435,12 @@ const VIEWS = {
           <div class="muted" style="text-align:right">${dl >= 0 ? `⏳ ${dl} days left` : `${-dl} days past deadline`}<br>Due ${parseKey(goalDeadline(g)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</div></div>
         ${bar(p)}
         <div class="row" style="margin-top:12px;gap:8px">
-          ${hasMetric(g) ? `<button class="primary" style="flex:1" data-act="logProgress" data-id="${g.id}">Log progress</button>` : ''}
-          <button class="secondary" style="flex:1" data-act="editGoal" data-id="${g.id}">Edit goal</button></div></div>
+          ${g.done ? `<button class="secondary" style="flex:1" data-act="toggleGoal" data-id="${g.id}">✓ Completed · Undo</button>`
+            : hasMetric(g) ? `<button class="primary" style="flex:1" data-act="logProgress" data-id="${g.id}">Log progress</button>`
+            : `<button class="primary" style="flex:1" data-act="toggleGoal" data-id="${g.id}">✓ Mark complete</button>`}
+          <button class="secondary" style="flex:1" data-act="editGoal" data-id="${g.id}">Edit goal</button></div>
+        ${!g.done && hasMetric(g) ? `<button class="link-btn" data-act="toggleGoal" data-id="${g.id}">Or mark this goal complete</button>` : ''}
+        ${g.done && g.doneDate ? `<div class="muted" style="margin-top:8px;text-align:center">🎉 Completed ${parseKey(g.doneDate).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</div>` : ''}</div>
 
       ${hasMetric(g) ? `<div class="card"><h3>Progress</h3>
         <div class="stat3"><div><div class="muted">Start</div><b>${fmtNum(g.startNum, g.unit)}</b></div>
@@ -445,14 +454,14 @@ const VIEWS = {
         ${ms.length ? quarters.filter(q => ms.some(m => m.quarter === q)).map(q => `<div class="q-label">${q}</div><ul class="list">${ms.filter(m => m.quarter === q).map(m =>
           `<li><button class="check ${m.done ? 'on' : ''}" data-act="toggleMs" data-id="${g.id}|${m.id}">✓</button>
            <div class="grow tap" data-act="editMs" data-id="${g.id}|${m.id}" style="${m.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(m.title)}</div></li>`).join('')}</ul>`).join('')
-          : '<div class="muted" style="margin-top:8px">Break this goal into a few steps, one or two per quarter.</div>'}
+          : '<div class="muted" style="margin-top:8px">Optional. Add steps only if this goal has more than one.</div>'}
         <button class="secondary add" style="margin-top:8px" data-act="addMs" data-id="${g.id}">+ Milestone</button></div>
 
-      <div class="card"><h3>Habits that drive this goal</h3>
+      ${linked.length ? `<div class="card"><h3>Habits that drive this goal</h3>
         ${linked.length ? `<ul class="list">${linked.map(h => { const n = weekCount(h, wk), t = +h.target || 7;
           return `<li><button class="check ${h.days[dkey(today())] ? 'on' : ''}" data-act="toggleHabit" data-id="${h.id}">✓</button>
             <div class="grow"><div>${esc(h.name)}</div>${bar(pct(n, t))}</div><span class="muted" style="min-width:64px;text-align:right">${n}/${t} · 🔥${habitStreak(h)}</span></li>`; }).join('')}</ul>`
-          : `<div class="muted">${S.habits.length ? 'Link habits in Edit goal to see them here.' : 'Add habits on the Habits tab, then link them here.'}</div>`}</div>
+          : ''}</div>` : ''}
 
       ${g.notes ? `<div class="card"><h3>Notes</h3><div class="journal-text">${esc(g.notes)}</div></div>` : ''}`;
   },
@@ -602,8 +611,13 @@ function goalCard(g) {
     links ? `🔁 ${links} habit${links === 1 ? '' : 's'}` : '',
     dl >= 0 ? `⏳ ${dl}d left` : '⏳ past due',
   ].filter(Boolean);
+  const simple = !hasMetric(g) && !ms.length;
+  if (simple && !g.done) facts.unshift('☑️ One-time goal');
+  if (g.done) return `<div class="card goal-card done tap" data-act="openGoal" data-id="${g.id}"><div class="row">
+      <button class="check on" data-act="toggleGoal" data-id="${g.id}" aria-label="Mark not done">✓</button>
+      <div class="grow"><div class="goal-name">${esc(g.title)}</div><div class="muted">Completed${g.doneDate ? ' ' + fmtDate(g.doneDate) : ''}</div></div></div></div>`;
   return `<div class="card goal-card tap" data-act="openGoal" data-id="${g.id}">
-    <div class="row between" style="align-items:flex-start"><div class="grow"><div class="goal-name">${esc(g.title)}</div>
+    <div class="row between" style="align-items:flex-start">${simple ? `<button class="check big" data-act="toggleGoal" data-id="${g.id}" aria-label="Mark complete">✓</button>` : ''}<div class="grow"><div class="goal-name">${esc(g.title)}</div>
       ${g.why ? `<div class="muted clamp">${esc(g.why)}</div>` : ''}</div>
       <div style="text-align:right"><div class="pct">${p}%</div><span class="pill ${stc}" style="font-size:11px">${st}</span></div></div>
     ${bar(p)}
@@ -774,6 +788,7 @@ const ACTIONS = {
   goto: id => go(id),
   addGoal: () => goalForm(),
   openGoal: id => { ui.goalId = id; go('goal'); },
+  toggleGoal: id => { const g = findGoal(id); g.done = !g.done; g.doneDate = g.done ? dkey(today()) : ''; save(); render(); },
   goalFilter: a => { ui.goalFilter = a; render(); },
   logProgress: id => logForm(id),
   editLog: ids => { const [gid, eid] = ids.split('|'); logForm(gid, (findGoal(gid).log || []).find(e => e.id === eid)); },
