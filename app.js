@@ -2,7 +2,7 @@
 /* 2027 Life OS: a small offline-first planner. All data lives in this device's localStorage. */
 
 const YEAR = 2027;
-const APP_VERSION = '2.1';
+const APP_VERSION = '2.2';
 const BACKUP_EVERY_DAYS = 7;
 const KEY = 'lifeos2027';
 const AREAS = ['Health', 'Career', 'Money', 'Relationships', 'Growth', 'Fun', 'Other'];
@@ -13,7 +13,7 @@ const DAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];   // weeks start on Sunday
 // ---------- state ----------
 function defaults() {
   return {
-    version: 2,
+    version: 3,
     goals: [],
     habits: [],
     budget: {
@@ -39,9 +39,16 @@ function load() {
 function migrate(s) {
   // v2: weeks start on Sunday. Move check-ins keyed by a Monday to that week's Sunday.
   if (!Array.isArray(s.journal)) s.journal = [];
+  if ((s.version || 1) < 3) {
+    const ends = { Q1: '03-31', Q2: '06-30', Q3: '09-30', Q4: '12-31' };
+    (s.goals || []).forEach(g => (g.milestones || []).forEach(m => { if (m.quarter && !m.due) m.due = `${YEAR}-${ends[m.quarter]}`; delete m.quarter; }));
+  }
   if ((s.version || 1) < 2) {
     s.reviews.forEach(r => { const d = parseKey(r.week); if (d.getDay() === 1) r.week = dkey(addDays(d, -1)); });
     s.version = 2;
+  }
+  if ((s.version || 1) < 3) {
+    s.version = 3;
   }
   return s;
 }
@@ -63,7 +70,17 @@ function money(n) { return new Intl.NumberFormat('en-US', { style: 'currency', c
 function pct(a, b) { return b > 0 ? Math.min(100, Math.round((a / b) * 100)) : 0; }
 function bar(p, cls = '') { return `<div class="bar ${cls}"><i style="width:${Math.max(0, Math.min(100, p))}%"></i></div>`; }
 function fmtDate(k) { return parseKey(k).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); }
-function quarterOf(d) { return 'Q' + (Math.floor(d.getMonth() / 3) + 1); }
+// Milestones: optional due date. Undated ones sort last.
+function msSort(a, b) { return (a.due || '9999').localeCompare(b.due || '9999'); }
+function dueLabel(m) {
+  if (!m.due) return '';
+  const days = Math.round((parseKey(m.due) - today()) / 864e5);
+  const txt = `Due ${fmtDate(m.due)}`;
+  if (m.done) return `<span class="pill">${txt}</span>`;
+  if (days < 0) return `<span class="pill blue">Overdue · ${fmtDate(m.due)}</span>`;
+  if (days === 0) return '<span class="pill blue">Due today</span>';
+  return `<span class="pill">${txt}</span>`;
+}
 
 // ---------- routing ----------
 let tab = 'home';
@@ -382,18 +399,17 @@ const VIEWS = {
       <div class="card tap" data-act="goto" data-id="books"><h3>Books</h3><div class="big">${bDone}/${bGoal}</div>
         <div class="muted">read in ${YEAR}</div>${bar(pct(bDone, bGoal), 'blue')}</div></div>`;
 
-    const q = quarterOf(t < start ? start : t);
-    const focusMs = S.goals.flatMap(g => (g.milestones || []).filter(m => !m.done && m.quarter === q).map(m => ({ g, m })));
-    const focus = focusMs.length ? `<div class="card"><h3>${q} milestones</h3><ul class="list">${focusMs.slice(0, 6).map(({ g, m }) =>
-      `<li><button class="check" data-act="toggleMs" data-id="${g.id}|${m.id}">✓</button><div class="grow">${esc(m.title)}
-       <div class="muted">${esc(g.title)}</div></div></li>`).join('')}</ul></div>` : '';
+    const focusMs = S.goals.filter(g => !g.done).flatMap(g => (g.milestones || []).filter(m => !m.done).map(m => ({ g, m }))).sort((a, b) => msSort(a.m, b.m));
+    const focus = focusMs.length ? `<div class="card"><h3>Next milestones</h3><ul class="list">${focusMs.slice(0, 5).map(({ g, m }) =>
+      `<li><button class="check" data-act="toggleMs" data-id="${g.id}|${m.id}">✓</button><div class="grow tap" data-act="openGoal" data-id="${g.id}">${esc(m.title)}
+       <div class="muted">${esc(g.title)}</div></div>${dueLabel(m)}</li>`).join('')}</ul></div>` : '';
 
     return dateCard + backupReminder() + dailyCheckinCard() + banner + habits + tiles + focus + review;
   },
 
   goals() {
     if (!S.goals.length) return `<div class="card hero"><div class="big" style="font-size:24px">Set your ${YEAR} goals</div>
-      <div class="muted" style="margin:6px 0 14px">Pick 3 to 5 goals. Give each a number to hit or a few quarterly milestones, and link the habits that will get you there.</div>
+      <div class="muted" style="margin:6px 0 14px">Pick 3 to 5 goals. Give each a number to hit or a few milestones, and link the habits that will get you there.</div>
       <button class="primary add" data-act="addGoal">Add your first goal</button></div>`;
     const all = S.goals, overall = Math.round(all.reduce((a, g) => a + goalProgress(g), 0) / all.length);
     const statuses = all.map(goalStatus), onTrack = statuses.filter(s => s[0] === 'On track' || s[0] === 'Done').length;
@@ -420,8 +436,7 @@ const VIEWS = {
     const g = findGoal(ui.goalId);
     if (!g) { ui.goalId = null; return VIEWS.goals(); }
     const p = goalProgress(g), [st, stc] = goalStatus(g), dl = daysLeft(g);
-    const ms = [...(g.milestones || [])];
-    const quarters = ['Q1', 'Q2', 'Q3', 'Q4'];
+    const ms = [...(g.milestones || [])].sort(msSort);
     const linked = (g.habitIds || '').split(',').filter(Boolean).map(id => S.habits.find(h => h.id === id)).filter(Boolean);
     const wk = weekStart(today());
     const log = [...(g.log || [])].sort((a, b) => b.date.localeCompare(a.date));
@@ -451,9 +466,9 @@ const VIEWS = {
           : '<div class="muted" style="margin-top:8px">Tap Update progress whenever your number changes.</div>'}</div>` : ''}
 
       <div class="card"><div class="row between"><h3 style="margin:0">Milestones</h3><span class="muted">${ms.filter(m => m.done).length}/${ms.length}</span></div>
-        ${ms.length ? quarters.filter(q => ms.some(m => m.quarter === q)).map(q => `<div class="q-label">${q}</div><ul class="list">${ms.filter(m => m.quarter === q).map(m =>
+        ${ms.length ? `<ul class="list" style="margin-top:6px">${ms.map(m =>
           `<li><button class="check ${m.done ? 'on' : ''}" data-act="toggleMs" data-id="${g.id}|${m.id}">✓</button>
-           <div class="grow tap" data-act="editMs" data-id="${g.id}|${m.id}" style="${m.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(m.title)}</div></li>`).join('')}</ul>`).join('')
+           <div class="grow tap" data-act="editMs" data-id="${g.id}|${m.id}" style="${m.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(m.title)}</div>${dueLabel(m)}</li>`).join('')}</ul>`
           : '<div class="muted" style="margin-top:8px">Optional. Add steps only if this goal has more than one.</div>'}
         <button class="secondary add" style="margin-top:8px" data-act="addMs" data-id="${g.id}">+ Milestone</button></div>
 
@@ -603,7 +618,7 @@ function markBackedUp() { S.settings.lastBackup = new Date().toISOString(); dele
 function findGoal(id) { return S.goals.find(g => g.id === id); }
 function goalCard(g) {
   const p = goalProgress(g), [st, stc] = goalStatus(g), dl = daysLeft(g);
-  const next = [...(g.milestones || [])].filter(m => !m.done).sort((a, b) => (a.quarter || 'Q9').localeCompare(b.quarter || 'Q9'))[0];
+  const next = [...(g.milestones || [])].filter(m => !m.done).sort(msSort)[0];
   const ms = g.milestones || [], links = (g.habitIds || '').split(',').filter(Boolean).length;
   const facts = [
     hasMetric(g) ? `📏 ${fmtNum(g.current === '' || g.current == null ? g.startNum : g.current, g.unit)} / ${fmtNum(g.targetNum, g.unit)}` : '',
@@ -622,7 +637,7 @@ function goalCard(g) {
       <div style="text-align:right"><div class="pct">${p}%</div><span class="pill ${stc}" style="font-size:11px">${st}</span></div></div>
     ${bar(p)}
     <div class="facts">${facts.map(x => `<span>${x}</span>`).join('')}</div>
-    ${next ? `<div class="next">Next: ${esc(next.title)}${next.quarter ? ` <span class="muted">· ${next.quarter}</span>` : ''}</div>` : ''}</div>`;
+    ${next ? `<div class="next row between"><span>Next: ${esc(next.title)}</span>${dueLabel(next)}</div>` : ''}</div>`;
 }
 function logForm(goalId, entry) {
   const g = findGoal(goalId);
@@ -675,10 +690,10 @@ function msForm(goalId, ms) {
   const g = findGoal(goalId);
   openForm({
     title: ms ? 'Edit milestone' : 'New milestone',
-    values: ms || { quarter: quarterOf(today() < new Date(YEAR, 0, 1) ? new Date(YEAR, 0, 1) : today()) },
+    values: ms || {},
     fields: [
       { name: 'title', label: 'Milestone', placeholder: 'Run a 10k race', required: true },
-      { name: 'quarter', label: 'Quarter', type: 'select', options: [['Q1', 'Q1 (Jan–Mar)'], ['Q2', 'Q2 (Apr–Jun)'], ['Q3', 'Q3 (Jul–Sep)'], ['Q4', 'Q4 (Oct–Dec)']] },
+      { name: 'due', label: 'Due date (optional)', type: 'date' },
     ],
     onSave(d) { if (ms) Object.assign(ms, d); else g.milestones.push({ id: uid(), done: false, ...d }); },
     onDelete: ms ? () => { g.milestones = g.milestones.filter(x => x !== ms); } : null,
