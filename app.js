@@ -2,11 +2,12 @@
 /* 2027 Life OS: a small offline-first planner. All data lives in this device's localStorage. */
 
 const YEAR = 2027;
-const APP_VERSION = '1.9';
+const APP_VERSION = '2.0';
 const BACKUP_EVERY_DAYS = 7;
 const KEY = 'lifeos2027';
 const AREAS = ['Health', 'Career', 'Money', 'Relationships', 'Growth', 'Fun', 'Other'];
 const WORKOUT_TYPES = ['Strength', 'Run', 'Walk', 'Cycle', 'Swim', 'Yoga', 'Sports', 'HIIT', 'Other'];
+const AREA_ICONS = { Health: '❤️', Career: '💼', Money: '💰', Relationships: '🤝', Growth: '🌱', Fun: '🎉', Other: '⭐' };
 const DAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];   // weeks start on Sunday
 
 // ---------- state ----------
@@ -66,13 +67,14 @@ function quarterOf(d) { return 'Q' + (Math.floor(d.getMonth() / 3) + 1); }
 
 // ---------- routing ----------
 let tab = 'home';
-const ui = { habitWeek: weekStart(today()), month: new Date(today().getFullYear(), today().getMonth(), 1), bookFilter: 'reading', calSel: dkey(today()) };
-const TITLES = { home: 'Home', goals: 'Goals', habits: 'Habits', money: 'Money', fitness: 'Fitness', books: 'Books', calendar: 'Calendar', journal: 'Journal', settings: 'Settings' };
+const ui = { habitWeek: weekStart(today()), month: new Date(today().getFullYear(), today().getMonth(), 1), bookFilter: 'reading', calSel: dkey(today()), goalId: null, goalFilter: 'All' };
+const TITLES = { home: 'Home', goals: 'Goals', habits: 'Habits', money: 'Money', fitness: 'Fitness', books: 'Books', calendar: 'Calendar', journal: 'Journal', goal: 'Goal', settings: 'Settings' };
 const view = document.getElementById('view');
 
 function go(t) {
   tab = t;
-  document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+  const parent = { goal: 'goals', journal: 'home' }[t] || t;
+  document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === parent));
   render();
   view.scrollTop = 0;
 }
@@ -110,6 +112,11 @@ function openForm({ title, fields, values = {}, onSave, onDelete }) {
     } else if (f.type === 'choice') {
       input = `<input type="hidden" name="${f.name}" value="${esc(v)}"><div class="scale choice" data-for="${f.name}">${
         f.options.map(([val, label]) => `<button type="button" data-v="${esc(val)}" class="${String(val) === String(v) ? 'on' : ''}">${label}</button>`).join('')}</div>`;
+    } else if (f.type === 'multi') {
+      const sel = String(v || '').split(',').filter(Boolean);
+      input = `<input type="hidden" name="${f.name}" value="${esc(sel.join(','))}"><div class="multi" data-for="${f.name}">${
+        f.options.length ? f.options.map(([val, label]) => `<button type="button" data-v="${esc(val)}" class="${sel.includes(String(val)) ? 'on' : ''}">${esc(label)}</button>`).join('')
+        : `<div class="muted">${esc(f.empty || 'Nothing to pick yet.')}</div>`}</div>`;
     } else if (f.type === 'scale') {
       input = `<input type="hidden" name="${f.name}" value="${esc(v)}"><div class="scale" data-for="${f.name}">${
         Array.from({ length: f.max }, (_, i) => i + 1).map(n => `<button type="button" data-v="${n}" class="${String(n) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
@@ -129,6 +136,13 @@ function openForm({ title, fields, values = {}, onSave, onDelete }) {
   modal.scrollTop = 0;
 }
 document.getElementById('modalBody').addEventListener('click', e => {
+  const mb = e.target.closest('.multi button');
+  if (mb) {
+    mb.classList.toggle('on');
+    const wrap = mb.parentElement;
+    modal.querySelector(`input[name="${wrap.dataset.for}"]`).value = [...wrap.querySelectorAll('button.on')].map(x => x.dataset.v).join(',');
+    return;
+  }
   const b = e.target.closest('.scale button'); if (!b) return;
   const wrap = b.parentElement;
   wrap.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
@@ -150,9 +164,32 @@ document.getElementById('modalDelete').addEventListener('click', () => {
 });
 
 // ---------- computed stats ----------
+function hasMetric(g) { return g.targetNum !== '' && g.targetNum != null && !isNaN(+g.targetNum) && +g.targetNum !== +(g.startNum || 0); }
+function metricPct(g) {
+  const s = +(g.startNum || 0), t = +g.targetNum, c = g.current === '' || g.current == null ? s : +g.current;
+  return Math.max(0, Math.min(100, Math.round(((c - s) / (t - s)) * 100)));
+}
+function msPct(g) { const ms = g.milestones || []; return ms.length ? pct(ms.filter(m => m.done).length, ms.length) : null; }
 function goalProgress(g) {
-  const ms = g.milestones || [];
-  return ms.length ? pct(ms.filter(m => m.done).length, ms.length) : (g.done ? 100 : 0);
+  if (hasMetric(g)) return metricPct(g);
+  const m = msPct(g); return m === null ? 0 : m;
+}
+function goalDeadline(g) { return g.deadline || `${YEAR}-12-31`; }
+function daysLeft(g) { return Math.round((parseKey(goalDeadline(g)) - today()) / 864e5); }
+// Expected progress = share of the time between Jan 1 (or the goal's start) and its deadline that has passed.
+function goalStatus(g) {
+  const p = goalProgress(g);
+  if (p >= 100) return ['Done', 'green'];
+  const start = new Date(YEAR, 0, 1), end = parseKey(goalDeadline(g)), t = today();
+  if (t < start) return ['Not started', ''];
+  const expected = pct(t - start, end - start);
+  if (t > end) return ['Overdue', 'blue'];
+  return p + 10 >= expected ? ['On track', 'green'] : ['Behind', 'blue'];
+}
+function fmtNum(n, unit) {
+  const v = (+n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  if (!unit) return v;
+  return unit === '$' ? '$' + v : `${v} ${unit}`;
 }
 function habitStreak(h) {
   let n = 0, d = today();
@@ -352,21 +389,72 @@ const VIEWS = {
   },
 
   goals() {
-    if (!S.goals.length) return `<div class="card"><div class="empty">Pick 3 to 5 goals for ${YEAR}. Break each into quarterly milestones so you always know the next step.</div>
-      <button class="primary add" data-act="addGoal">Add a goal</button></div>`;
-    const byArea = AREAS.map(a => [a, S.goals.filter(g => g.area === a)]).filter(([, gs]) => gs.length);
-    return byArea.map(([area, gs]) => gs.map(g => {
-      const p = goalProgress(g);
-      const ms = [...(g.milestones || [])].sort((a, b) => (a.quarter || 'Q9').localeCompare(b.quarter || 'Q9'));
-      return `<div class="card"><div class="row between tap" data-act="editGoal" data-id="${g.id}">
-          <div class="grow"><div class="title" style="font-size:17px;font-weight:700">${esc(g.title)}</div>
-          ${g.why ? `<div class="muted">${esc(g.why)}</div>` : ''}</div><span class="pill green">${esc(area)}</span></div>
-        <div class="row between muted" style="margin-top:8px"><span>${p}% complete</span>${g.target ? `<span>Target: ${esc(g.target)}</span>` : ''}</div>${bar(p)}
-        <ul class="list" style="margin-top:6px">${ms.map(m => `<li><button class="check ${m.done ? 'on' : ''}" data-act="toggleMs" data-id="${g.id}|${m.id}">✓</button>
-          <div class="grow tap" data-act="editMs" data-id="${g.id}|${m.id}" style="${m.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(m.title)}</div>
-          ${m.quarter ? `<span class="pill">${m.quarter}</span>` : ''}</li>`).join('')}</ul>
-        <button class="secondary add" data-act="addMs" data-id="${g.id}">+ Milestone</button></div>`;
-    }).join('')).join('') + `<button class="primary add" data-act="addGoal">Add a goal</button>`;
+    if (!S.goals.length) return `<div class="card hero"><div class="big" style="font-size:24px">Set your ${YEAR} goals</div>
+      <div class="muted" style="margin:6px 0 14px">Pick 3 to 5 goals. Give each a number to hit or a few quarterly milestones, and link the habits that will get you there.</div>
+      <button class="primary add" data-act="addGoal">Add your first goal</button></div>`;
+    const all = S.goals, overall = Math.round(all.reduce((a, g) => a + goalProgress(g), 0) / all.length);
+    const statuses = all.map(goalStatus), onTrack = statuses.filter(s => s[0] === 'On track' || s[0] === 'Done').length;
+    const behind = statuses.filter(s => s[0] === 'Behind' || s[0] === 'Overdue').length;
+    const areas = AREAS.filter(a => all.some(g => g.area === a)), f = ui.goalFilter;
+    const shown = f === 'All' ? all : all.filter(g => g.area === f);
+    const overview = `<div class="card hero"><div class="row between">
+        <div><div class="muted">${YEAR} goals</div><div class="big" style="font-size:40px">${overall}%</div><div class="muted">overall progress</div></div>
+        <div class="ring" style="--p:${overall}"><span>${all.length}<small>goal${all.length === 1 ? '' : 's'}</small></span></div></div>
+      ${bar(overall)}
+      <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
+        ${today() < new Date(YEAR, 0, 1) ? `<span class="pill">Tracking starts Jan 1</span>` : `<span class="pill green">✓ ${onTrack} on track</span>${behind ? `<span class="pill blue">⚠︎ ${behind} need attention</span>` : ''}`}</div></div>
+      ${areas.length > 1 ? `<div class="chips">${['All', ...areas].map(a => `<button class="${a === f ? 'on' : ''}" data-act="goalFilter" data-id="${a}">${a === 'All' ? 'All' : AREA_ICONS[a] + ' ' + a}</button>`).join('')}</div>` : ''}`;
+    const sections = AREAS.filter(a => shown.some(g => g.area === a)).map(area => {
+      const gs = shown.filter(g => g.area === area);
+      return `<div class="section-head"><span>${AREA_ICONS[area]} ${area}</span><span class="muted">${gs.length}</span></div>` + gs.map(goalCard).join('');
+    }).join('');
+    return overview + sections + `<button class="primary add" style="margin-top:4px" data-act="addGoal">+ Add a goal</button>`;
+  },
+
+  goal() {
+    const g = findGoal(ui.goalId);
+    if (!g) { ui.goalId = null; return VIEWS.goals(); }
+    const p = goalProgress(g), [st, stc] = goalStatus(g), dl = daysLeft(g);
+    const ms = [...(g.milestones || [])];
+    const quarters = ['Q1', 'Q2', 'Q3', 'Q4'];
+    const linked = (g.habitIds || '').split(',').filter(Boolean).map(id => S.habits.find(h => h.id === id)).filter(Boolean);
+    const wk = weekStart(today());
+    const log = [...(g.log || [])].sort((a, b) => b.date.localeCompare(a.date));
+    return `<button class="back" data-act="goto" data-id="goals">‹ Goals</button>
+      <div class="card hero">
+        <div class="row between"><span class="pill green">${AREA_ICONS[g.area] || ''} ${esc(g.area)}</span><span class="pill ${stc}">${st}</span></div>
+        <div class="goal-title">${esc(g.title)}</div>
+        ${g.why ? `<div class="muted">${esc(g.why)}</div>` : ''}${g.target ? `<div class="muted">🎯 ${esc(g.target)}</div>` : ''}
+        <div class="row between" style="margin-top:14px;align-items:flex-end">
+          <div class="big" style="font-size:40px">${p}%</div>
+          <div class="muted" style="text-align:right">${dl >= 0 ? `⏳ ${dl} days left` : `${-dl} days past deadline`}<br>Due ${parseKey(goalDeadline(g)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</div></div>
+        ${bar(p)}
+        <div class="row" style="margin-top:12px;gap:8px">
+          ${hasMetric(g) ? `<button class="primary" style="flex:1" data-act="logProgress" data-id="${g.id}">Log progress</button>` : ''}
+          <button class="secondary" style="flex:1" data-act="editGoal" data-id="${g.id}">Edit goal</button></div></div>
+
+      ${hasMetric(g) ? `<div class="card"><h3>Progress</h3>
+        <div class="stat3"><div><div class="muted">Start</div><b>${fmtNum(g.startNum, g.unit)}</b></div>
+          <div><div class="muted">Now</div><b style="color:var(--mist)">${fmtNum(g.current === '' || g.current == null ? g.startNum : g.current, g.unit)}</b></div>
+          <div><div class="muted">Target</div><b>${fmtNum(g.targetNum, g.unit)}</b></div></div>
+        ${log.length ? `<ul class="list" style="margin-top:8px">${log.slice(0, 12).map(e => `<li class="tap" data-act="editLog" data-id="${g.id}|${e.id}">
+          <span class="muted" style="min-width:52px">${fmtDate(e.date)}</span><div class="grow">${esc(e.note || '')}</div><b>${fmtNum(e.value, g.unit)}</b></li>`).join('')}</ul>`
+          : '<div class="muted" style="margin-top:8px">Tap Update progress whenever your number changes.</div>'}</div>` : ''}
+
+      <div class="card"><div class="row between"><h3 style="margin:0">Milestones</h3><span class="muted">${ms.filter(m => m.done).length}/${ms.length}</span></div>
+        ${ms.length ? quarters.filter(q => ms.some(m => m.quarter === q)).map(q => `<div class="q-label">${q}</div><ul class="list">${ms.filter(m => m.quarter === q).map(m =>
+          `<li><button class="check ${m.done ? 'on' : ''}" data-act="toggleMs" data-id="${g.id}|${m.id}">✓</button>
+           <div class="grow tap" data-act="editMs" data-id="${g.id}|${m.id}" style="${m.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(m.title)}</div></li>`).join('')}</ul>`).join('')
+          : '<div class="muted" style="margin-top:8px">Break this goal into a few steps, one or two per quarter.</div>'}
+        <button class="secondary add" style="margin-top:8px" data-act="addMs" data-id="${g.id}">+ Milestone</button></div>
+
+      <div class="card"><h3>Habits that drive this goal</h3>
+        ${linked.length ? `<ul class="list">${linked.map(h => { const n = weekCount(h, wk), t = +h.target || 7;
+          return `<li><button class="check ${h.days[dkey(today())] ? 'on' : ''}" data-act="toggleHabit" data-id="${h.id}">✓</button>
+            <div class="grow"><div>${esc(h.name)}</div>${bar(pct(n, t))}</div><span class="muted" style="min-width:64px;text-align:right">${n}/${t} · 🔥${habitStreak(h)}</span></li>`; }).join('')}</ul>`
+          : `<div class="muted">${S.habits.length ? 'Link habits in Edit goal to see them here.' : 'Add habits on the Habits tab, then link them here.'}</div>`}</div>
+
+      ${g.notes ? `<div class="card"><h3>Notes</h3><div class="journal-text">${esc(g.notes)}</div></div>` : ''}`;
   },
 
   habits() {
@@ -504,21 +592,69 @@ const VIEWS = {
 // ---------- actions ----------
 function markBackedUp() { S.settings.lastBackup = new Date().toISOString(); delete S.settings.backupSnoozeUntil; save(); render(); }
 function findGoal(id) { return S.goals.find(g => g.id === id); }
+function goalCard(g) {
+  const p = goalProgress(g), [st, stc] = goalStatus(g), dl = daysLeft(g);
+  const next = [...(g.milestones || [])].filter(m => !m.done).sort((a, b) => (a.quarter || 'Q9').localeCompare(b.quarter || 'Q9'))[0];
+  const ms = g.milestones || [], links = (g.habitIds || '').split(',').filter(Boolean).length;
+  const facts = [
+    hasMetric(g) ? `📏 ${fmtNum(g.current === '' || g.current == null ? g.startNum : g.current, g.unit)} / ${fmtNum(g.targetNum, g.unit)}` : '',
+    ms.length ? `✓ ${ms.filter(m => m.done).length}/${ms.length} milestones` : '',
+    links ? `🔁 ${links} habit${links === 1 ? '' : 's'}` : '',
+    dl >= 0 ? `⏳ ${dl}d left` : '⏳ past due',
+  ].filter(Boolean);
+  return `<div class="card goal-card tap" data-act="openGoal" data-id="${g.id}">
+    <div class="row between" style="align-items:flex-start"><div class="grow"><div class="goal-name">${esc(g.title)}</div>
+      ${g.why ? `<div class="muted clamp">${esc(g.why)}</div>` : ''}</div>
+      <div style="text-align:right"><div class="pct">${p}%</div><span class="pill ${stc}" style="font-size:11px">${st}</span></div></div>
+    ${bar(p)}
+    <div class="facts">${facts.map(x => `<span>${x}</span>`).join('')}</div>
+    ${next ? `<div class="next">Next: ${esc(next.title)}${next.quarter ? ` <span class="muted">· ${next.quarter}</span>` : ''}</div>` : ''}</div>`;
+}
+function logForm(goalId, entry) {
+  const g = findGoal(goalId);
+  openForm({
+    title: entry ? 'Edit update' : 'Update progress',
+    values: entry || { date: dkey(today()), value: g.current === '' || g.current == null ? g.startNum : g.current },
+    fields: [
+      { name: 'value', label: `Where are you now?${g.unit ? ` (${g.unit})` : ''}`, type: 'number', required: true },
+      { name: 'date', label: 'Date', type: 'date', required: true },
+      { name: 'note', label: 'Note (optional)', placeholder: 'Bonus went to savings' },
+    ],
+    onSave(d) {
+      d.value = +d.value; g.log = g.log || [];
+      if (entry) Object.assign(entry, d); else g.log.push({ id: uid(), ...d });
+      const latest = [...g.log].sort((a, b) => b.date.localeCompare(a.date))[0];
+      g.current = latest ? latest.value : '';
+    },
+    onDelete: entry ? () => {
+      g.log = g.log.filter(x => x !== entry);
+      const latest = [...g.log].sort((a, b) => b.date.localeCompare(a.date))[0];
+      g.current = latest ? latest.value : '';
+    } : null,
+  });
+}
 function goalForm(g) {
   openForm({
     title: g ? 'Edit goal' : 'New goal',
-    values: g || { area: 'Health' },
+    values: g || { area: 'Health', deadline: `${YEAR}-12-31` },
     fields: [
-      { name: 'title', label: 'Goal', placeholder: 'Run a half marathon', required: true },
-      { name: 'area', label: 'Life area', type: 'select', options: AREAS },
+      { name: 'title', label: 'Goal', placeholder: 'Save $10,000', required: true },
+      { name: 'area', label: 'Life area', type: 'select', options: AREAS.map(a => [a, `${AREA_ICONS[a]} ${a}`]) },
       { name: 'why', label: 'Why it matters', type: 'textarea', placeholder: 'What changes if you hit this?' },
-      { name: 'target', label: 'How you will measure it (optional)', placeholder: 'Finish under 2:00' },
+      { name: 'deadline', label: 'Deadline', type: 'date' },
+      { name: 'targetNum', label: 'Number to hit (optional)', type: 'number', placeholder: '10000' },
+      { name: 'unit', label: 'Unit', placeholder: '$, lbs, miles, books' },
+      { name: 'startNum', label: 'Starting number', type: 'number', placeholder: '0' },
+      { name: 'habitIds', label: 'Habits that drive this goal', type: 'multi', options: S.habits.map(h => [h.id, h.name]), empty: 'Add habits on the Habits tab first.' },
+      { name: 'notes', label: 'Notes', type: 'textarea', placeholder: 'Plan, resources, reminders' },
     ],
     onSave(d) {
+      d.startNum = d.startNum === '' ? 0 : +d.startNum;
+      d.targetNum = d.targetNum === '' ? '' : +d.targetNum;
       if (g) Object.assign(g, d);
-      else S.goals.push({ id: uid(), milestones: [], ...d });
+      else { const ng = { id: uid(), milestones: [], log: [], current: '', ...d }; S.goals.push(ng); ui.goalId = ng.id; setTimeout(() => go('goal')); }
     },
-    onDelete: g ? () => { S.goals = S.goals.filter(x => x !== g); } : null,
+    onDelete: g ? () => { S.goals = S.goals.filter(x => x !== g); if (tab === 'goal') tab = 'goals'; } : null,
   });
 }
 function msForm(goalId, ms) {
@@ -637,6 +773,10 @@ const ACTIONS = {
   calToday: () => { const t = today(); ui.calSel = dkey(t); ui.month = new Date(t.getFullYear(), t.getMonth(), 1); render(); },
   goto: id => go(id),
   addGoal: () => goalForm(),
+  openGoal: id => { ui.goalId = id; go('goal'); },
+  goalFilter: a => { ui.goalFilter = a; render(); },
+  logProgress: id => logForm(id),
+  editLog: ids => { const [gid, eid] = ids.split('|'); logForm(gid, (findGoal(gid).log || []).find(e => e.id === eid)); },
   editGoal: id => goalForm(findGoal(id)),
   addMs: id => msForm(id),
   editMs: ids => { const [g, m] = ids.split('|'); msForm(g, findGoal(g).milestones.find(x => x.id === m)); },
