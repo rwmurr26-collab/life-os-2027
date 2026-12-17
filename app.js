@@ -2,7 +2,8 @@
 /* 2027 Life OS: a small offline-first planner. All data lives in this device's localStorage. */
 
 const YEAR = 2027;
-const APP_VERSION = '1.1';
+const APP_VERSION = '1.2';
+const BACKUP_EVERY_DAYS = 7;
 const KEY = 'lifeos2027';
 const AREAS = ['Health', 'Career', 'Money', 'Relationships', 'Growth', 'Fun', 'Other'];
 const WORKOUT_TYPES = ['Strength', 'Run', 'Walk', 'Cycle', 'Swim', 'Yoga', 'Sports', 'HIIT', 'Other'];
@@ -158,6 +159,32 @@ function booksDoneThisYear() {
 }
 function reviewFor(wk) { return S.reviews.find(r => r.week === dkey(wk)); }
 
+// ---------- backup reminder ----------
+function hasData() {
+  return S.goals.length || S.habits.length || S.budget.tx.length || S.workouts.length || S.books.length || S.reviews.length;
+}
+function daysSince(iso) { return iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 864e5) : null; }
+function backupDue() {
+  if (!hasData()) return false;
+  if (S.settings.backupSnoozeUntil && Date.now() < new Date(S.settings.backupSnoozeUntil).getTime()) return false;
+  const d = daysSince(S.settings.lastBackup);
+  return d === null || d >= BACKUP_EVERY_DAYS;
+}
+function lastBackupText() {
+  const d = daysSince(S.settings.lastBackup);
+  if (d === null) return 'You haven\'t backed up yet.';
+  return d === 0 ? 'Last backup: today.' : `Last backup: ${d} day${d === 1 ? '' : 's'} ago.`;
+}
+function backupReminder() {
+  if (!backupDue()) return '';
+  return `<div class="card" style="border-color:rgba(251,191,36,.45);background:rgba(251,191,36,.08)">
+    <div class="row" style="align-items:flex-start"><span style="font-size:22px">☁️</span><div class="grow">
+      <div class="title">Time to back up</div>
+      <div class="muted">${lastBackupText()} Your data lives only on this phone. Tap Back up now, then choose “Save to Files” → iCloud Drive.</div></div></div>
+    <div class="row" style="margin-top:10px"><button class="primary" style="flex:1" data-act="export">Back up now</button>
+    <button class="secondary" data-act="snoozeBackup">Later</button></div></div>`;
+}
+
 // ---------- views ----------
 const VIEWS = {
   home() {
@@ -214,7 +241,7 @@ const VIEWS = {
       `<li><button class="check" data-act="toggleMs" data-id="${g.id}|${m.id}">✓</button><div class="grow">${esc(m.title)}
        <div class="muted">${esc(g.title)}</div></div></li>`).join('')}</ul></div>` : '';
 
-    return banner + habits + tiles + focus + review;
+    return backupReminder() + banner + habits + tiles + focus + review;
   },
 
   goals() {
@@ -320,7 +347,8 @@ const VIEWS = {
     return `<div class="card"><h3>Yearly targets</h3><ul class="list">
         <li class="tap" data-act="editTargets"><div class="grow">Books to read in ${YEAR}</div><b>${S.settings.bookGoal}</b></li>
         <li class="tap" data-act="editTargets"><div class="grow">Workouts per week</div><b>${S.settings.workoutsPerWeek}</b></li></ul></div>
-      <div class="card"><h3>Backup</h3><div class="muted" style="margin-bottom:10px">Your data is stored only on this phone. Export a backup now and then (save it to Files or iCloud Drive) so you never lose it.</div>
+      <div class="card"><h3>Backup</h3><div class="muted" style="margin-bottom:10px">Your data is stored only on this phone. Export a backup now and then (save it to Files or iCloud Drive) so you never lose it. You'll get a reminder on Home every ${BACKUP_EVERY_DAYS} days.</div>
+        <div style="margin-bottom:10px"><b>${lastBackupText()}</b></div>
         <div class="row"><button class="primary" style="flex:1" data-act="export">Export backup</button>
         <button class="secondary" style="flex:1" data-act="import">Import backup</button></div>
         <input type="file" id="importFile" accept="application/json,.json" hidden></div>
@@ -331,6 +359,7 @@ const VIEWS = {
 };
 
 // ---------- actions ----------
+function markBackedUp() { S.settings.lastBackup = new Date().toISOString(); delete S.settings.backupSnoozeUntil; save(); render(); }
 function findGoal(id) { return S.goals.find(g => g.id === id); }
 function goalForm(g) {
   openForm({
@@ -491,14 +520,15 @@ const ACTIONS = {
     ],
     onSave(d) { S.settings.bookGoal = +d.bookGoal || 0; S.settings.workoutsPerWeek = +d.workoutsPerWeek || 0; },
   }),
+  snoozeBackup: () => { S.settings.backupSnoozeUntil = new Date(Date.now() + 2 * 864e5).toISOString(); save(); render(); },
   async export() {
     const name = `lifeos-backup-${dkey(today())}.json`;
     const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
     const file = new File([blob], name, { type: 'application/json' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: 'Life OS backup' }); return; } catch (e) { if (e.name === 'AbortError') return; }
+      try { await navigator.share({ files: [file], title: 'Life OS backup' }); markBackedUp(); return; } catch (e) { if (e.name === 'AbortError') return; }
     }
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); markBackedUp();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   },
   import() {
