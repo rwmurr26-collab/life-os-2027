@@ -2,7 +2,7 @@
 /* 2027 Life OS: a small offline-first planner. All data lives in this device's localStorage. */
 
 const YEAR = 2027;
-const APP_VERSION = '1.8';
+const APP_VERSION = '1.9';
 const BACKUP_EVERY_DAYS = 7;
 const KEY = 'lifeos2027';
 const AREAS = ['Health', 'Career', 'Money', 'Relationships', 'Growth', 'Fun', 'Other'];
@@ -23,6 +23,7 @@ function defaults() {
     workouts: [],
     books: [],
     reviews: [],
+    journal: [],
     settings: { bookGoal: 24, workoutsPerWeek: 4 },
   };
 }
@@ -36,6 +37,7 @@ function load() {
 }
 function migrate(s) {
   // v2: weeks start on Sunday. Move check-ins keyed by a Monday to that week's Sunday.
+  if (!Array.isArray(s.journal)) s.journal = [];
   if ((s.version || 1) < 2) {
     s.reviews.forEach(r => { const d = parseKey(r.week); if (d.getDay() === 1) r.week = dkey(addDays(d, -1)); });
     s.version = 2;
@@ -65,7 +67,7 @@ function quarterOf(d) { return 'Q' + (Math.floor(d.getMonth() / 3) + 1); }
 // ---------- routing ----------
 let tab = 'home';
 const ui = { habitWeek: weekStart(today()), month: new Date(today().getFullYear(), today().getMonth(), 1), bookFilter: 'reading', calSel: dkey(today()) };
-const TITLES = { home: 'Home', goals: 'Goals', habits: 'Habits', money: 'Money', fitness: 'Fitness', books: 'Books', calendar: 'Calendar', settings: 'Settings' };
+const TITLES = { home: 'Home', goals: 'Goals', habits: 'Habits', money: 'Money', fitness: 'Fitness', books: 'Books', calendar: 'Calendar', journal: 'Journal', settings: 'Settings' };
 const view = document.getElementById('view');
 
 function go(t) {
@@ -105,6 +107,9 @@ function openForm({ title, fields, values = {}, onSave, onDelete }) {
       }).join('')}</select>`;
     } else if (f.type === 'textarea') {
       input = `<textarea name="${f.name}" placeholder="${esc(f.placeholder || '')}">${esc(v)}</textarea>`;
+    } else if (f.type === 'choice') {
+      input = `<input type="hidden" name="${f.name}" value="${esc(v)}"><div class="scale choice" data-for="${f.name}">${
+        f.options.map(([val, label]) => `<button type="button" data-v="${esc(val)}" class="${String(val) === String(v) ? 'on' : ''}">${label}</button>`).join('')}</div>`;
     } else if (f.type === 'scale') {
       input = `<input type="hidden" name="${f.name}" value="${esc(v)}"><div class="scale" data-for="${f.name}">${
         Array.from({ length: f.max }, (_, i) => i + 1).map(n => `<button type="button" data-v="${n}" class="${String(n) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
@@ -170,7 +175,7 @@ function reviewFor(wk) { return S.reviews.find(r => r.week === dkey(wk)); }
 
 // ---------- backup reminder ----------
 function hasData() {
-  return S.goals.length || S.habits.length || S.budget.tx.length || S.workouts.length || S.books.length || S.reviews.length;
+  return S.goals.length || S.habits.length || S.budget.tx.length || S.workouts.length || S.books.length || S.reviews.length || S.journal.length;
 }
 function daysSince(iso) { return iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 864e5) : null; }
 function backupDue() {
@@ -201,13 +206,16 @@ function dayLog(k) {
   const tx = S.budget.tx.filter(x => x.date === k);
   const books = S.books.filter(b => b.status === 'done' && b.finished === k);
   const review = S.reviews.find(r => r.week === dkey(weekStart(parseKey(k))));
-  return { habits, workouts, tx, books, review };
+  const journal = journalFor(k);
+  return { habits, workouts, tx, books, review, journal };
 }
 function dayLogCard(k) {
   const d = parseKey(k), L = dayLog(k), future = d > today();
   const catName = id => (S.budget.categories.find(c => c.id === id) || {}).name || 'Uncategorized';
   const sec = (title, body) => `<div class="log-sec"><div class="log-title">${title}</div>${body}</div>`;
   let out = '';
+  if (L.journal) out += sec('📝 Check-in', `<div class="tap" data-act="journal" data-id="${k}">${journalSummary(L.journal, true)}</div>`);
+  else if (!future) out += sec('📝 Check-in', `<button class="secondary add" data-act="journal" data-id="${k}">+ Add a check-in for this day</button>`);
   if (L.habits.length) {
     const n = L.habits.filter(x => x.done).length;
     out += sec(`✅ Habits <span class="muted">${n}/${L.habits.length}</span>`, `<ul class="list">${L.habits.map(({ h, done }) =>
@@ -225,10 +233,56 @@ function dayLogCard(k) {
        <b style="color:${x.type === 'income' ? 'var(--mist)' : 'var(--text)'}">${x.type === 'income' ? '+' : '−'}${money(x.amount)}</b></li>`).join('')}</ul>`);
   }
   if (L.books.length) out += sec('📚 Finished reading', L.books.map(b => `<div style="padding:4px 0">${esc(b.title)}${b.author ? ` <span class="muted">· ${esc(b.author)}</span>` : ''}</div>`).join(''));
-  if (L.review && d.getDay() === 0) out += sec('📝 Weekly check-in', `<div class="tap" data-act="review" data-id="${L.review.week}">Week scored <b>${L.review.score}/10</b>${L.review.focus ? `<div class="muted">Focus: ${esc(L.review.focus)}</div>` : ''}</div>`);
-  const anyDone = L.habits.some(x => x.done) || L.workouts.length || L.tx.length || L.books.length;
-  if (!anyDone && !L.habits.length) out = `<div class="muted" style="margin-top:8px">${future ? "This day hasn't happened yet." : 'Nothing logged this day.'}</div>`;
+  if (L.review && d.getDay() === 0) out += sec('🗓️ Weekly check-in', `<div class="tap" data-act="review" data-id="${L.review.week}">Week scored <b>${L.review.score}/10</b>${L.review.focus ? `<div class="muted">Focus: ${esc(L.review.focus)}</div>` : ''}</div>`);
+  if (future && !L.habits.length) out = `<div class="muted" style="margin-top:8px">This day hasn't happened yet.</div>`;
   return `<div class="card"><h3 style="margin:0 0 4px">${d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</h3>${out}</div>`;
+}
+
+// ---------- daily check-in / journal ----------
+const MOODS = [[1, '😞'], [2, '😕'], [3, '😐'], [4, '🙂'], [5, '😄']];
+const ENERGY = [[1, 'Drained'], [2, 'Low'], [3, 'OK'], [4, 'Good'], [5, 'Great']];
+const moodEmoji = n => (MOODS.find(m => m[0] === +n) || [, ''])[1];
+const energyLabel = n => (ENERGY.find(m => m[0] === +n) || [, ''])[1];
+function journalFor(k) { return S.journal.find(e => e.date === k); }
+function journalForm(k) {
+  const date = k || dkey(today()), e = journalFor(date);
+  openForm({
+    title: `Check-in · ${parseKey(date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}`,
+    values: e || {},
+    fields: [
+      { name: 'mood', label: 'Mood', type: 'choice', options: MOODS },
+      { name: 'energy', label: 'Energy', type: 'choice', options: ENERGY },
+      { name: 'sleep', label: 'Hours of sleep', type: 'number', step: '0.5', placeholder: '7.5' },
+      { name: 'grateful', label: "One thing I'm grateful for", placeholder: 'Coffee with a friend' },
+      { name: 'win', label: "Today's win", placeholder: 'Finished the big project' },
+      { name: 'text', label: 'Journal', type: 'textarea', placeholder: 'What happened today? How are you feeling?' },
+    ],
+    onSave(d) {
+      d.mood = +d.mood || 0; d.energy = +d.energy || 0; d.sleep = d.sleep === '' ? '' : +d.sleep;
+      if (!d.mood && !d.energy && !d.sleep && !d.grateful && !d.win && !d.text) { alert('Add at least one thing to save your check-in.'); return false; }
+      if (e) Object.assign(e, d); else S.journal.push({ date, ...d });
+    },
+    onDelete: e ? () => { S.journal = S.journal.filter(x => x !== e); } : null,
+  });
+}
+function journalSummary(e, full) {
+  const meta = [e.mood ? `${moodEmoji(e.mood)}` : '', e.energy ? `⚡ ${energyLabel(e.energy)}` : '', e.sleep !== '' && e.sleep != null && e.sleep !== 0 ? `😴 ${e.sleep}h` : ''].filter(Boolean).join(' · ');
+  const text = full ? esc(e.text || '') : esc((e.text || '').slice(0, 140)) + ((e.text || '').length > 140 ? '…' : '');
+  return `${meta ? `<div>${meta}</div>` : ''}
+    ${e.grateful ? `<div class="muted">🙏 ${esc(e.grateful)}</div>` : ''}${e.win ? `<div class="muted">🏆 ${esc(e.win)}</div>` : ''}
+    ${text ? `<div class="journal-text">${text}</div>` : ''}`;
+}
+function dailyCheckinCard() {
+  const tk = dkey(today()), e = journalFor(tk);
+  const streak = (() => { let n = 0, d = today(); if (!journalFor(dkey(d))) d = addDays(d, -1); while (journalFor(dkey(d))) { n++; d = addDays(d, -1); } return n; })();
+  return `<div class="card"><div class="row between"><h3 style="margin:0">Daily check-in</h3>
+      ${streak ? `<span class="pill blue">🔥 ${streak} day${streak === 1 ? '' : 's'}</span>` : ''}</div>
+    ${e ? `<div class="tap" data-act="journal" data-id="${tk}" style="margin-top:8px">${journalSummary(e)}</div>`
+        : `<div class="muted" style="margin:6px 0 10px">How are you today? Log your mood, energy and a few thoughts.</div>
+           <div class="mood-quick">${MOODS.map(([v, em]) => `<button data-act="quickMood" data-id="${v}">${em}</button>`).join('')}</div>`}
+    <div class="row between" style="margin-top:10px">
+      ${e ? `<button class="secondary" style="flex:1" data-act="journal" data-id="${tk}">Edit today</button>` : `<button class="primary" style="flex:1" data-act="journal" data-id="${tk}">Write today's check-in</button>`}
+      ${S.journal.length ? '<button class="secondary" data-act="goto" data-id="journal">All entries</button>' : ''}</div></div>`;
 }
 
 // ---------- views ----------
@@ -294,7 +348,7 @@ const VIEWS = {
       `<li><button class="check" data-act="toggleMs" data-id="${g.id}|${m.id}">✓</button><div class="grow">${esc(m.title)}
        <div class="muted">${esc(g.title)}</div></div></li>`).join('')}</ul></div>` : '';
 
-    return dateCard + backupReminder() + banner + habits + tiles + focus + review;
+    return dateCard + backupReminder() + dailyCheckinCard() + banner + habits + tiles + focus + review;
   },
 
   goals() {
@@ -396,6 +450,17 @@ const VIEWS = {
         : `<div class="empty">No books here yet.</div>`}</div>`;
   },
 
+  journal() {
+    const list = [...S.journal].sort((a, b) => b.date.localeCompare(a.date));
+    const avg = list.filter(e => e.mood).slice(0, 7);
+    const avgMood = avg.length ? avg.reduce((a, e) => a + e.mood, 0) / avg.length : 0;
+    return `<div class="card"><div class="row between"><div><div class="muted">Entries</div><div class="big">${list.length}</div></div>
+        ${avgMood ? `<div style="text-align:right"><div class="muted">Recent mood</div><div class="big">${moodEmoji(Math.round(avgMood))}</div></div>` : ''}</div>
+        <button class="primary add" style="margin-top:10px" data-act="journal" data-id="${dkey(today())}">${journalFor(dkey(today())) ? 'Edit today' : "Write today's check-in"}</button></div>
+      ${list.map(e => `<div class="card tap" data-act="journal" data-id="${e.date}"><h3>${parseKey(e.date).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}</h3>${journalSummary(e, true)}</div>`).join('')
+        || '<div class="empty">No entries yet.</div>'}`;
+  },
+
   calendar() {
     const m = ui.month, y = m.getFullYear(), mo = m.getMonth(), tk = dkey(today()), sel = ui.calSel;
     const first = weekStart(new Date(y, mo, 1));
@@ -408,14 +473,15 @@ const VIEWS = {
       const hb = !hDone ? '' : (hDone === S.habits.length ? '<em class="hb"></em>' : '<em class="hp"></em>');
       const wo = S.workouts.some(w => w.date === k) ? '<em class="wo"></em>' : '';
       const sp = S.budget.tx.some(x => x.date === k && x.type === 'expense') ? '<em class="sp"></em>' : '';
+      const jn = journalFor(k) ? '<em class="jn"></em>' : '';
       return `<button class="cal-day ${inMonth ? '' : 'out'} ${k === tk ? 'today' : ''} ${k === sel ? 'sel' : ''}" data-act="calPick" data-id="${k}">
-        <span>${d.getDate()}</span><i>${hb}${wo}${sp}</i></button>`;
+        <span>${d.getDate()}</span><i>${jn}${hb}${wo}${sp}</i></button>`;
     }).join('');
     return `<div class="row between" style="margin-bottom:12px"><button class="secondary" data-act="calMonth" data-id="-1">‹</button>
         <b>${m.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</b><button class="secondary" data-act="calMonth" data-id="1">›</button></div>
       <div class="card" style="padding:10px"><div class="cal-head">${DAYS.map(d => `<span>${d}</span>`).join('')}</div><div class="cal-grid">${grid}</div>
         <div class="row muted" style="gap:12px;font-size:12px;margin-top:8px;justify-content:center;flex-wrap:wrap">
-          <span><em class="dot hb"></em> Habits</span><span><em class="dot wo"></em> Workout</span><span><em class="dot sp"></em> Spending</span>
+          <span><em class="dot jn"></em> Check-in</span><span><em class="dot hb"></em> Habits</span><span><em class="dot wo"></em> Workout</span><span><em class="dot sp"></em> Spending</span>
           ${sel !== tk ? '<a href="#" data-act="calToday" style="color:var(--mist)">Today</a>' : ''}</div></div>
       ${dayLogCard(sel)}`;
   },
@@ -593,6 +659,8 @@ const ACTIONS = {
   bookStart: id => { S.books.find(b => b.id === id).status = 'reading'; save(); render(); },
   bookFinish: id => { const b = S.books.find(x => x.id === id); b.status = 'done'; b.finished = dkey(today()); save(); bookForm(b); },
   review: wk => reviewForm(wk),
+  journal: k => journalForm(k),
+  quickMood: v => { journalForm(dkey(today())); const b = modal.querySelector(`.scale[data-for="mood"] button[data-v="${v}"]`); if (b) b.click(); },
   editTargets: () => openForm({
     title: 'Yearly targets', values: S.settings,
     fields: [

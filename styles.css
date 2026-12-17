@@ -128,9 +128,16 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .cal-day i { display: flex; gap: 2px; height: 5px; }
 .cal-day em, .dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; }
 .dot { width: 7px; height: 7px; vertical-align: middle; }
-em.hb { background: #8fd3b0; } em.hp { background: transparent; box-shadow: inset 0 0 0 1.5px #8fd3b0; } em.wo { background: var(--mist); } em.sp { background: var(--coral); }
+em.jn { background: #f5c56b; } em.hb { background: #8fd3b0; } em.hp { background: transparent; box-shadow: inset 0 0 0 1.5px #8fd3b0; } em.wo { background: var(--mist); } em.sp { background: var(--coral); }
 .cal-day.sel em.wo { background: var(--graphite); }
 
 .log-sec { border-top: 1px solid var(--card2); margin-top: 10px; padding-top: 10px; }
 .log-title { font-weight: 700; font-size: 15px; margin-bottom: 2px; }
 .check:disabled { opacity: .35; }
+
+.scale.choice button { font-size: 14px; padding: 10px 0; }
+.scale.choice button.on { background: var(--mist); border-color: var(--mist); color: var(--graphite); }
+.mood-quick { display: flex; justify-content: space-between; gap: 6px; }
+.mood-quick button { flex: 1; font-size: 26px; padding: 8px 0; background: var(--card2); border: 1px solid var(--line); border-radius: 12px; }
+.journal-text { margin-top: 6px; white-space: pre-wrap; line-height: 1.5; }
+.scale.choice[data-for="mood"] button { font-size: 22px; padding: 6px 0; }
