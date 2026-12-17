@@ -2,17 +2,18 @@
 /* 2027 Life OS: a small offline-first planner. All data lives in this device's localStorage. */
 
 const YEAR = 2027;
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.7';
 const BACKUP_EVERY_DAYS = 7;
 const KEY = 'lifeos2027';
 const AREAS = ['Health', 'Career', 'Money', 'Relationships', 'Growth', 'Fun', 'Other'];
 const WORKOUT_TYPES = ['Strength', 'Run', 'Walk', 'Cycle', 'Swim', 'Yoga', 'Sports', 'HIIT', 'Other'];
-const DAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+const DAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];   // weeks start on Sunday
+const REPEATS = [['none', 'Does not repeat'], ['weekly', 'Every week'], ['monthly', 'Every month'], ['yearly', 'Every year']];
 
 // ---------- state ----------
 function defaults() {
   return {
-    version: 1,
+    version: 2,
     goals: [],
     habits: [],
     budget: {
@@ -23,6 +24,7 @@ function defaults() {
     workouts: [],
     books: [],
     reviews: [],
+    events: [],
     settings: { bookGoal: 24, workoutsPerWeek: 4 },
   };
 }
@@ -30,9 +32,18 @@ let S = load();
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return Object.assign(defaults(), JSON.parse(raw));
+    if (raw) return migrate(Object.assign(defaults(), JSON.parse(raw)));
   } catch (e) { console.warn('load failed', e); }
   return defaults();
+}
+function migrate(s) {
+  // v2: weeks start on Sunday. Move check-ins keyed by a Monday to that week's Sunday.
+  if ((s.version || 1) < 2) {
+    s.reviews.forEach(r => { const d = parseKey(r.week); if (d.getDay() === 1) r.week = dkey(addDays(d, -1)); });
+    s.version = 2;
+  }
+  if (!Array.isArray(s.events)) s.events = [];
+  return s;
 }
 function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
 
@@ -46,7 +57,7 @@ function dkey(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.g
 function parseKey(k) { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); }
 function today() { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
 function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
-function monday(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+function weekStart(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - x.getDay()); return x; }   // Sunday
 function monthKey(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; }
 function money(n) { return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: n % 1 ? 2 : 0 }).format(n || 0); }
 function pct(a, b) { return b > 0 ? Math.min(100, Math.round((a / b) * 100)) : 0; }
@@ -56,8 +67,8 @@ function quarterOf(d) { return 'Q' + (Math.floor(d.getMonth() / 3) + 1); }
 
 // ---------- routing ----------
 let tab = 'home';
-const ui = { habitWeek: monday(today()), month: new Date(today().getFullYear(), today().getMonth(), 1), bookFilter: 'reading' };
-const TITLES = { home: 'Home', goals: 'Goals', habits: 'Habits', money: 'Money', fitness: 'Fitness', books: 'Books', settings: 'Settings' };
+const ui = { habitWeek: weekStart(today()), month: new Date(today().getFullYear(), today().getMonth(), 1), bookFilter: 'reading', calSel: dkey(today()) };
+const TITLES = { home: 'Home', goals: 'Goals', habits: 'Habits', money: 'Money', fitness: 'Fitness', books: 'Books', calendar: 'Calendar', settings: 'Settings' };
 const view = document.getElementById('view');
 
 function go(t) {
@@ -67,7 +78,7 @@ function go(t) {
   view.scrollTop = 0;
 }
 function render() {
-  document.getElementById('title').textContent = TITLES[tab];
+  document.getElementById('title').textContent = tab === 'home' ? 'Today' : TITLES[tab];
   view.innerHTML = VIEWS[tab]();
 }
 document.querySelector('.tabbar').addEventListener('click', e => {
@@ -185,15 +196,74 @@ function backupReminder() {
     <button class="secondary" data-act="snoozeBackup">Later</button></div></div>`;
 }
 
+// ---------- calendar ----------
+function occursOn(ev, k) {
+  if (k < ev.date) return false;
+  if (k === ev.date) return true;
+  const a = parseKey(ev.date), b = parseKey(k);
+  switch (ev.repeat) {
+    case 'weekly': return a.getDay() === b.getDay();
+    case 'monthly': return a.getDate() === b.getDate();
+    case 'yearly': return a.getDate() === b.getDate() && a.getMonth() === b.getMonth();
+    default: return false;
+  }
+}
+function eventsOn(k) {
+  return S.events.filter(e => occursOn(e, k)).sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+}
+function fmtTime(t) {
+  if (!t) return 'All day';
+  const [h, m] = t.split(':').map(Number);
+  return new Date(2000, 0, 1, h, m).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+}
+function eventRow(e, k) {
+  return `<li class="tap" data-act="editEvent" data-id="${e.id}"><span class="pill blue" style="min-width:66px;text-align:center">${fmtTime(e.time)}</span>
+    <div class="grow"><div class="title">${esc(e.title)}</div>${e.notes ? `<div class="muted">${esc(e.notes)}</div>` : ''}</div>
+    ${e.repeat && e.repeat !== 'none' ? '<span class="muted">↻</span>' : ''}</li>`;
+}
+function todaySchedule() {
+  const t = today(), tk = dkey(t), todays = eventsOn(tk);
+  const upcoming = [];
+  for (let i = 1; i <= 7 && upcoming.length < 4; i++) {
+    const k = dkey(addDays(t, i));
+    eventsOn(k).forEach(e => upcoming.length < 4 && upcoming.push([k, e]));
+  }
+  return `<div class="card"><div class="row between"><h3 style="margin:0">Today's schedule</h3>
+      <button class="secondary" style="padding:6px 12px;font-size:14px" data-act="addEvent" data-id="${tk}">+ Event</button></div>
+    ${todays.length ? `<ul class="list" style="margin-top:6px">${todays.map(e => eventRow(e, tk)).join('')}</ul>` : '<div class="muted" style="margin-top:8px">Nothing scheduled today.</div>'}
+    ${upcoming.length ? `<div class="muted" style="margin-top:12px;font-weight:600">Coming up</div><ul class="list">${upcoming.map(([k, e]) =>
+      `<li class="tap" data-act="editEvent" data-id="${e.id}"><span class="pill" style="min-width:66px;text-align:center">${parseKey(k).toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' })}</span>
+       <div class="grow">${esc(e.title)}</div><span class="muted">${e.time ? fmtTime(e.time) : ''}</span></li>`).join('')}</ul>` : ''}</div>`;
+}
+function daySummary(k) {
+  const bits = [];
+  const hDone = S.habits.filter(h => h.days[k]).length;
+  if (S.habits.length) bits.push(`✅ ${hDone}/${S.habits.length} habits`);
+  const w = S.workouts.filter(x => x.date === k);
+  if (w.length) bits.push(`💪 ${w.map(x => esc(x.type) + (x.minutes ? ` ${x.minutes}m` : '')).join(', ')}`);
+  const spent = S.budget.tx.filter(x => x.date === k && x.type === 'expense').reduce((a, x) => a + x.amount, 0);
+  if (spent) bits.push(`💵 ${money(spent)} spent`);
+  const books = S.books.filter(b => b.status === 'done' && b.finished === k);
+  if (books.length) bits.push(`📚 Finished ${books.map(b => esc(b.title)).join(', ')}`);
+  return bits;
+}
+
 // ---------- views ----------
 const VIEWS = {
   home() {
     const t = today();
     const start = new Date(YEAR, 0, 1), end = new Date(YEAR + 1, 0, 1);
+    const weekNo = Math.floor((t - weekStart(new Date(t.getFullYear(), 0, 1))) / (7 * 864e5)) + 1;
+    const dateCard = `<div class="card date-card"><div>
+      <div><div class="dow">${t.toLocaleDateString('en-US', { weekday: 'long' })}</div>
+      <div class="big">${t.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}</div>
+      <div class="muted">${t.getFullYear()} · Week ${weekNo}</div></div>
+      <div class="mini-week">${DAYS.map((d, i) => { const x = addDays(weekStart(t), i);
+        return `<div class="tap ${dkey(x) === dkey(t) ? 'on' : ''}" data-act="calJump" data-id="${dkey(x)}"><span>${d}</span><b>${x.getDate()}</b></div>`; }).join('')}</div></div></div>`;
     let banner;
     if (t < start) {
       const days = Math.round((start - t) / 864e5);
-      banner = `<div class="card banner"><div class="muted">Countdown</div><div class="big">${days} day${days === 1 ? '' : 's'} until ${YEAR}</div>
+      banner = `<div class="card banner"><div class="muted">Countdown</div><div class="big" style="font-size:22px">${days} day${days === 1 ? '' : 's'} until ${YEAR}</div>
         <div class="muted">Set up your goals, habits and budget now so you're ready on January 1.</div></div>`;
     } else {
       const day = Math.min(365, Math.round((t - start) / 864e5) + 1), p = pct(t - start, end - start);
@@ -201,7 +271,7 @@ const VIEWS = {
         <div class="big">${p}%</div></div>${bar(p, 'blue')}</div>`;
     }
 
-    const wk = monday(t), rv = reviewFor(wk);
+    const wk = weekStart(t), rv = reviewFor(wk);
     const recent = [...S.reviews].sort((a, b) => b.week.localeCompare(a.week)).slice(0, 6);
     const review = `<div class="card"><h3>Weekly check-in</h3>${rv
       ? `<div class="row between"><div>This week: <b>${rv.score}/10</b></div><button class="secondary" data-act="review">Edit</button></div>`
@@ -241,7 +311,7 @@ const VIEWS = {
       `<li><button class="check" data-act="toggleMs" data-id="${g.id}|${m.id}">✓</button><div class="grow">${esc(m.title)}
        <div class="muted">${esc(g.title)}</div></div></li>`).join('')}</ul></div>` : '';
 
-    return backupReminder() + banner + habits + tiles + focus + review;
+    return dateCard + backupReminder() + todaySchedule() + banner + habits + tiles + focus + review;
   },
 
   goals() {
@@ -310,10 +380,10 @@ const VIEWS = {
   },
 
   fitness() {
-    const wk = monday(today()), thisWeek = workoutsInWeek(wk), goal = +S.settings.workoutsPerWeek || 0;
+    const wk = weekStart(today()), thisWeek = workoutsInWeek(wk), goal = +S.settings.workoutsPerWeek || 0;
     const mk = monthKey(today()), month = S.workouts.filter(w => w.date.startsWith(mk));
     const mins = month.reduce((a, w) => a + (+w.minutes || 0), 0);
-    let streak = 0, w = goal ? monday(addDays(wk, -7)) : null;   // consecutive past weeks that hit the goal
+    let streak = 0, w = goal ? weekStart(addDays(wk, -7)) : null;   // consecutive past weeks that hit the goal
     while (w && workoutsInWeek(w).length >= goal) { streak++; w = addDays(w, -7); }
     if (goal && thisWeek.length >= goal) streak++;
     const byType = {}; month.forEach(x => byType[x.type] = (byType[x.type] || 0) + 1);
@@ -341,6 +411,33 @@ const VIEWS = {
           ${b.status === 'want' ? `<button class="secondary" data-act="bookStart" data-id="${b.id}">Start</button>` : ''}
           ${b.status === 'reading' ? `<button class="secondary" data-act="bookFinish" data-id="${b.id}">Finished</button>` : ''}</li>`).join('')}</ul>`
         : `<div class="empty">No books here yet.</div>`}</div>`;
+  },
+
+  calendar() {
+    const m = ui.month, y = m.getFullYear(), mo = m.getMonth(), tk = dkey(today()), sel = ui.calSel;
+    const first = weekStart(new Date(y, mo, 1));
+    const last = new Date(y, mo + 1, 0);
+    const cells = [];
+    for (let d = first; d <= last || d.getDay() !== 0; d = addDays(d, 1)) cells.push(d);
+    const grid = cells.map(d => {
+      const k = dkey(d), inMonth = d.getMonth() === mo;
+      const hasEv = eventsOn(k).length > 0;
+      const hasWo = S.workouts.some(w => w.date === k);
+      const allHabits = S.habits.length && S.habits.every(h => h.days[k]);
+      return `<button class="cal-day ${inMonth ? '' : 'out'} ${k === tk ? 'today' : ''} ${k === sel ? 'sel' : ''}" data-act="calPick" data-id="${k}">
+        <span>${d.getDate()}</span><i>${hasEv ? '<em class="ev"></em>' : ''}${hasWo ? '<em class="wo"></em>' : ''}${allHabits ? '<em class="hb"></em>' : ''}</i></button>`;
+    }).join('');
+    const selD = parseKey(sel), evs = eventsOn(sel), summary = daySummary(sel);
+    return `<div class="row between" style="margin-bottom:12px"><button class="secondary" data-act="calMonth" data-id="-1">‹</button>
+        <b>${m.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</b><button class="secondary" data-act="calMonth" data-id="1">›</button></div>
+      <div class="card" style="padding:10px"><div class="cal-head">${DAYS.map(d => `<span>${d}</span>`).join('')}</div><div class="cal-grid">${grid}</div>
+        <div class="row muted" style="gap:14px;font-size:12px;margin-top:8px;justify-content:center">
+          <span><em class="dot ev"></em> Event</span><span><em class="dot wo"></em> Workout</span><span><em class="dot hb"></em> All habits</span>
+          ${sel !== tk ? '<a href="#" data-act="calToday" style="color:var(--mist)">Go to today</a>' : ''}</div></div>
+      <div class="card"><div class="row between"><h3 style="margin:0">${selD.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</h3>
+          <button class="primary" style="padding:8px 14px;font-size:14px" data-act="addEvent" data-id="${sel}">+ Event</button></div>
+        ${evs.length ? `<ul class="list" style="margin-top:6px">${evs.map(e => eventRow(e, sel)).join('')}</ul>` : '<div class="muted" style="margin-top:8px">No events.</div>'}
+        ${summary.length ? `<div style="margin-top:10px;border-top:1px solid var(--card2);padding-top:10px">${summary.map(s => `<div class="muted" style="padding:2px 0">${s}</div>`).join('')}</div>` : ''}</div>`;
   },
 
   settings() {
@@ -468,7 +565,7 @@ function bookForm(b) {
   });
 }
 function reviewForm(weekKey) {
-  const wk = weekKey || dkey(monday(today()));
+  const wk = weekKey || dkey(weekStart(today()));
   const r = S.reviews.find(x => x.week === wk);
   openForm({
     title: `Check-in: week of ${fmtDate(wk)}`,
@@ -487,7 +584,29 @@ function reviewForm(weekKey) {
   });
 }
 
+function eventForm(dateKey, ev) {
+  openForm({
+    title: ev ? 'Edit event' : 'New event',
+    values: ev || { date: dateKey || dkey(today()), repeat: 'none' },
+    fields: [
+      { name: 'title', label: 'Event', placeholder: 'Dentist, Mom\'s birthday, Long run', required: true },
+      { name: 'date', label: 'Date', type: 'date', required: true },
+      { name: 'time', label: 'Time (leave blank for all day)', type: 'time' },
+      { name: 'repeat', label: 'Repeat', type: 'select', options: REPEATS },
+      { name: 'notes', label: 'Notes', type: 'textarea' },
+    ],
+    onSave(d) { if (ev) Object.assign(ev, d); else S.events.push({ id: uid(), ...d }); },
+    onDelete: ev ? () => { S.events = S.events.filter(x => x !== ev); } : null,
+  });
+}
+
 const ACTIONS = {
+  addEvent: k => eventForm(k),
+  editEvent: id => eventForm(null, S.events.find(e => e.id === id)),
+  calPick: k => { ui.calSel = k; render(); },
+  calJump: k => { const d = parseKey(k); ui.calSel = k; ui.month = new Date(d.getFullYear(), d.getMonth(), 1); go('calendar'); },
+  calMonth: dir => { ui.month = new Date(ui.month.getFullYear(), ui.month.getMonth() + +dir, 1); render(); },
+  calToday: () => { const t = today(); ui.calSel = dkey(t); ui.month = new Date(t.getFullYear(), t.getMonth(), 1); render(); },
   goto: id => go(id),
   addGoal: () => goalForm(),
   editGoal: id => goalForm(findGoal(id)),
