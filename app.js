@@ -2,7 +2,7 @@
 /* 2027 Life OS: a small offline-first planner. All data lives in this device's localStorage. */
 
 const YEAR = 2027;
-const APP_VERSION = '1.3';
+const APP_VERSION = '1.4';
 const BACKUP_EVERY_DAYS = 7;
 const KEY = 'lifeos2027';
 const AREAS = ['Health', 'Career', 'Money', 'Relationships', 'Growth', 'Fun', 'Other'];
@@ -64,7 +64,7 @@ function go(t) {
   tab = t;
   document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
   render();
-  window.scrollTo(0, 0);
+  view.scrollTop = 0;
 }
 function render() {
   document.getElementById('title').textContent = TITLES[tab];

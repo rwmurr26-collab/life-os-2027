@@ -9,7 +9,8 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--text);
   font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
-body { padding-top: calc(56px + var(--safe-top)); padding-bottom: calc(72px + var(--safe-bottom)); }
+/* Fixed app frame: the page itself never scrolls (so Safari's bars never resize it); only the content area does. */
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 
 .topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 5;
   padding: var(--safe-top) 16px 0; height: calc(56px + var(--safe-top));
@@ -28,7 +29,9 @@ body { padding-top: calc(56px + var(--safe-top)); padding-bottom: calc(72px + va
 .tabbar button.active { color: var(--coral); }
 .tabbar button.active span { filter: none; opacity: 1; }
 
-main { padding: 12px 14px 24px; max-width: 640px; margin: 0 auto; }
+main { position: fixed; left: 0; right: 0; top: calc(56px + var(--safe-top)); bottom: calc(60px + var(--safe-bottom));
+  overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; padding: 12px 14px 24px; }
+main > * { max-width: 640px; margin-left: auto; margin-right: auto; }
 .card { background: var(--card); border: 1px solid var(--card2); border-radius: 16px; padding: 14px; margin-bottom: 12px; }
 .card h3 { margin: 0 0 8px; font-size: 15px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
 .row { display: flex; align-items: center; gap: 10px; }
