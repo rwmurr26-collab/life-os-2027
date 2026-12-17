@@ -95,3 +95,11 @@ dialog h2 { margin: 0; font-size: 19px; outline: none; }
 .scale button { flex: 1; padding: 10px 0; border-radius: 8px; border: 1px solid var(--line); background: var(--card2); color: var(--text); font-size: 15px; }
 .scale button.on { background: var(--accent2); border-color: var(--accent2); color: #fff; font-weight: 700; }
 .banner { background: linear-gradient(135deg, rgba(204,220,239,.16), rgba(255,101,116,.10)); border-color: rgba(204,220,239,.28); }
+
+/* Vertical scrolling only. iOS date fields have a wide built-in size that pushed forms sideways. */
+main, dialog, dialog form { overflow-x: hidden; touch-action: pan-y; }
+dialog { overflow-y: auto; overscroll-behavior: contain; }
+.field { min-width: 0; }
+.field input, .field select, .field textarea { display: block; min-width: 0; max-width: 100%; }
+.field input[type=date] { -webkit-appearance: none; appearance: none; min-height: 46px; text-align: left; }
+.field input[type=date]::-webkit-date-and-time-value { text-align: left; }
