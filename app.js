@@ -1,0 +1,519 @@
+'use strict';
+/* 2027 Life OS: a small offline-first planner. All data lives in this device's localStorage. */
+
+const YEAR = 2027;
+const KEY = 'lifeos2027';
+const AREAS = ['Health', 'Career', 'Money', 'Relationships', 'Growth', 'Fun', 'Other'];
+const WORKOUT_TYPES = ['Strength', 'Run', 'Walk', 'Cycle', 'Swim', 'Yoga', 'Sports', 'HIIT', 'Other'];
+const DAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+// ---------- state ----------
+function defaults() {
+  return {
+    version: 1,
+    goals: [],
+    habits: [],
+    budget: {
+      categories: ['Housing', 'Groceries', 'Dining out', 'Transportation', 'Entertainment', 'Shopping', 'Other']
+        .map(name => ({ id: uid(), name, limit: 0 })),
+      tx: [],
+    },
+    workouts: [],
+    books: [],
+    reviews: [],
+    settings: { bookGoal: 24, workoutsPerWeek: 4 },
+  };
+}
+let S = load();
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) return Object.assign(defaults(), JSON.parse(raw));
+  } catch (e) { console.warn('load failed', e); }
+  return defaults();
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+
+// ---------- helpers ----------
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function pad(n) { return String(n).padStart(2, '0'); }
+function dkey(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+function parseKey(k) { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); }
+function today() { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
+function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+function monday(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+function monthKey(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; }
+function money(n) { return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: n % 1 ? 2 : 0 }).format(n || 0); }
+function pct(a, b) { return b > 0 ? Math.min(100, Math.round((a / b) * 100)) : 0; }
+function bar(p, cls = '') { return `<div class="bar ${cls}"><i style="width:${Math.max(0, Math.min(100, p))}%"></i></div>`; }
+function fmtDate(k) { return parseKey(k).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); }
+function quarterOf(d) { return 'Q' + (Math.floor(d.getMonth() / 3) + 1); }
+
+// ---------- routing ----------
+let tab = 'home';
+const ui = { habitWeek: monday(today()), month: new Date(today().getFullYear(), today().getMonth(), 1), bookFilter: 'reading' };
+const TITLES = { home: 'Home', goals: 'Goals', habits: 'Habits', money: 'Money', fitness: 'Fitness', books: 'Books', settings: 'Settings' };
+const view = document.getElementById('view');
+
+function go(t) {
+  tab = t;
+  document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+  render();
+  window.scrollTo(0, 0);
+}
+function render() {
+  document.getElementById('title').textContent = TITLES[tab];
+  view.innerHTML = VIEWS[tab]();
+}
+document.querySelector('.tabbar').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (b) go(b.dataset.tab);
+});
+document.getElementById('settingsBtn').addEventListener('click', () => go('settings'));
+
+// One click handler for everything rendered in the view: elements carry data-act and data-id.
+view.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const fn = ACTIONS[el.dataset.act]; if (fn) fn(el.dataset.id, el);
+});
+
+// ---------- modal forms ----------
+const modal = document.getElementById('modal');
+let modalSave = null, modalDelete = null;
+function openForm({ title, fields, values = {}, onSave, onDelete }) {
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalBody').innerHTML = fields.map(f => {
+    const v = values[f.name] ?? f.value ?? '';
+    let input;
+    if (f.type === 'select') {
+      input = `<select name="${f.name}">${f.options.map(o => {
+        const [val, label] = Array.isArray(o) ? o : [o, o];
+        return `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(label)}</option>`;
+      }).join('')}</select>`;
+    } else if (f.type === 'textarea') {
+      input = `<textarea name="${f.name}" placeholder="${esc(f.placeholder || '')}">${esc(v)}</textarea>`;
+    } else if (f.type === 'scale') {
+      input = `<input type="hidden" name="${f.name}" value="${esc(v)}"><div class="scale" data-for="${f.name}">${
+        Array.from({ length: f.max }, (_, i) => i + 1).map(n => `<button type="button" data-v="${n}" class="${String(n) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
+    } else {
+      input = `<input name="${f.name}" type="${f.type || 'text'}" value="${esc(v)}" placeholder="${esc(f.placeholder || '')}"
+        ${f.type === 'number' ? `inputmode="decimal" step="${f.step || 'any'}"` : ''} ${f.required ? 'required' : ''}>`;
+    }
+    return `<div class="field"><label>${esc(f.label)}</label>${input}</div>`;
+  }).join('');
+  modalSave = onSave; modalDelete = onDelete;
+  document.getElementById('modalDelete').hidden = !onDelete;
+  modal.showModal();
+}
+document.getElementById('modalBody').addEventListener('click', e => {
+  const b = e.target.closest('.scale button'); if (!b) return;
+  const wrap = b.parentElement;
+  wrap.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  modal.querySelector(`input[name="${wrap.dataset.for}"]`).value = b.dataset.v;
+});
+document.getElementById('modalForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target).entries());
+  if (modalSave && modalSave(data) === false) return;
+  save(); modal.close(); render();
+});
+document.getElementById('modalCancel').addEventListener('click', () => modal.close());
+document.getElementById('modalDelete').addEventListener('click', () => {
+  if (!confirm('Delete this?')) return;
+  modalDelete(); save(); modal.close(); render();
+});
+
+// ---------- computed stats ----------
+function goalProgress(g) {
+  const ms = g.milestones || [];
+  return ms.length ? pct(ms.filter(m => m.done).length, ms.length) : (g.done ? 100 : 0);
+}
+function habitStreak(h) {
+  let n = 0, d = today();
+  if (!h.days[dkey(d)]) d = addDays(d, -1); // today not done yet doesn't break the streak
+  while (h.days[dkey(d)]) { n++; d = addDays(d, -1); }
+  return n;
+}
+function weekCount(h, wkStart) {
+  let n = 0; for (let i = 0; i < 7; i++) if (h.days[dkey(addDays(wkStart, i))]) n++; return n;
+}
+function monthTx(mk) { return S.budget.tx.filter(t => t.date.startsWith(mk)); }
+function workoutsInWeek(wk) {
+  const a = dkey(wk), b = dkey(addDays(wk, 7));
+  return S.workouts.filter(w => w.date >= a && w.date < b);
+}
+function booksDoneThisYear() {
+  return S.books.filter(b => b.status === 'done' && (b.finished || '').startsWith(String(YEAR)));
+}
+function reviewFor(wk) { return S.reviews.find(r => r.week === dkey(wk)); }
+
+// ---------- views ----------
+const VIEWS = {
+  home() {
+    const t = today();
+    const start = new Date(YEAR, 0, 1), end = new Date(YEAR + 1, 0, 1);
+    let banner;
+    if (t < start) {
+      const days = Math.round((start - t) / 864e5);
+      banner = `<div class="card banner"><div class="muted">Countdown</div><div class="big">${days} day${days === 1 ? '' : 's'} until ${YEAR}</div>
+        <div class="muted">Set up your goals, habits and budget now so you're ready on January 1.</div></div>`;
+    } else {
+      const day = Math.min(365, Math.round((t - start) / 864e5) + 1), p = pct(t - start, end - start);
+      banner = `<div class="card banner"><div class="row between"><div><div class="muted">${YEAR} progress</div><div class="big">Day ${day}</div></div>
+        <div class="big">${p}%</div></div>${bar(p, 'blue')}</div>`;
+    }
+
+    const wk = monday(t), rv = reviewFor(wk);
+    const recent = [...S.reviews].sort((a, b) => b.week.localeCompare(a.week)).slice(0, 6);
+    const review = `<div class="card"><h3>Weekly check-in</h3>${rv
+      ? `<div class="row between"><div>This week: <b>${rv.score}/10</b></div><button class="secondary" data-act="review">Edit</button></div>`
+      : `<div class="muted" style="margin-bottom:8px">How did this week go? Two minutes to reflect and set next week's focus.</div>
+         <button class="primary add" data-act="review">Do this week's check-in</button>`}
+      ${recent.length ? `<ul class="list" style="margin-top:8px">${recent.map(r => `<li class="tap" data-act="review" data-id="${r.week}">
+        <span class="pill blue">${r.score}/10</span><div class="grow"><div class="muted">Week of ${fmtDate(r.week)}</div>
+        ${r.focus ? `<div>Focus: ${esc(r.focus)}</div>` : ''}</div></li>`).join('')}</ul>` : ''}</div>`;
+
+    const tk = dkey(t);
+    const habits = `<div class="card"><h3>Today's habits</h3>${S.habits.length ? `<ul class="list">${S.habits.map(h =>
+      `<li><button class="check ${h.days[tk] ? 'on' : ''}" data-act="toggleHabit" data-id="${h.id}" aria-label="Toggle">✓</button>
+       <div class="grow">${esc(h.name)}</div><span class="pill">🔥 ${habitStreak(h)}</span></li>`).join('')}</ul>`
+      : `<div class="empty">No habits yet. <a href="#" data-act="goto" data-id="habits">Add one</a></div>`}</div>`;
+
+    const allMs = S.goals.flatMap(g => g.milestones || []);
+    const msDone = allMs.filter(m => m.done).length;
+    const mk = monthKey(t), tx = monthTx(mk);
+    const spent = tx.filter(x => x.type === 'expense').reduce((a, x) => a + x.amount, 0);
+    const limit = S.budget.categories.reduce((a, c) => a + (+c.limit || 0), 0);
+    const wCount = workoutsInWeek(wk).length, wGoal = +S.settings.workoutsPerWeek || 0;
+    const bDone = booksDoneThisYear().length, bGoal = +S.settings.bookGoal || 0;
+
+    const tiles = `<div class="grid2" style="margin-bottom:12px">
+      <div class="card tap" data-act="goto" data-id="goals"><h3>Goals</h3><div class="big">${S.goals.length}</div>
+        <div class="muted">${msDone}/${allMs.length} milestones</div>${bar(pct(msDone, allMs.length))}</div>
+      <div class="card tap" data-act="goto" data-id="money"><h3>Spent</h3><div class="big">${money(spent)}</div>
+        <div class="muted">${limit ? `of ${money(limit)} this month` : 'this month'}</div>${limit ? bar(pct(spent, limit), spent > limit ? 'over' : '') : ''}</div>
+      <div class="card tap" data-act="goto" data-id="fitness"><h3>Workouts</h3><div class="big">${wCount}/${wGoal}</div>
+        <div class="muted">this week</div>${bar(pct(wCount, wGoal))}</div>
+      <div class="card tap" data-act="goto" data-id="books"><h3>Books</h3><div class="big">${bDone}/${bGoal}</div>
+        <div class="muted">read in ${YEAR}</div>${bar(pct(bDone, bGoal), 'blue')}</div></div>`;
+
+    const q = quarterOf(t < start ? start : t);
+    const focusMs = S.goals.flatMap(g => (g.milestones || []).filter(m => !m.done && m.quarter === q).map(m => ({ g, m })));
+    const focus = focusMs.length ? `<div class="card"><h3>${q} milestones</h3><ul class="list">${focusMs.slice(0, 6).map(({ g, m }) =>
+      `<li><button class="check" data-act="toggleMs" data-id="${g.id}|${m.id}">✓</button><div class="grow">${esc(m.title)}
+       <div class="muted">${esc(g.title)}</div></div></li>`).join('')}</ul></div>` : '';
+
+    return banner + habits + tiles + focus + review;
+  },
+
+  goals() {
+    if (!S.goals.length) return `<div class="card"><div class="empty">Pick 3 to 5 goals for ${YEAR}. Break each into quarterly milestones so you always know the next step.</div>
+      <button class="primary add" data-act="addGoal">Add a goal</button></div>`;
+    const byArea = AREAS.map(a => [a, S.goals.filter(g => g.area === a)]).filter(([, gs]) => gs.length);
+    return byArea.map(([area, gs]) => gs.map(g => {
+      const p = goalProgress(g);
+      const ms = [...(g.milestones || [])].sort((a, b) => (a.quarter || 'Q9').localeCompare(b.quarter || 'Q9'));
+      return `<div class="card"><div class="row between tap" data-act="editGoal" data-id="${g.id}">
+          <div class="grow"><div class="title" style="font-size:17px;font-weight:700">${esc(g.title)}</div>
+          ${g.why ? `<div class="muted">${esc(g.why)}</div>` : ''}</div><span class="pill green">${esc(area)}</span></div>
+        <div class="row between muted" style="margin-top:8px"><span>${p}% complete</span>${g.target ? `<span>Target: ${esc(g.target)}</span>` : ''}</div>${bar(p)}
+        <ul class="list" style="margin-top:6px">${ms.map(m => `<li><button class="check ${m.done ? 'on' : ''}" data-act="toggleMs" data-id="${g.id}|${m.id}">✓</button>
+          <div class="grow tap" data-act="editMs" data-id="${g.id}|${m.id}" style="${m.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(m.title)}</div>
+          ${m.quarter ? `<span class="pill">${m.quarter}</span>` : ''}</li>`).join('')}</ul>
+        <button class="secondary add" data-act="addMs" data-id="${g.id}">+ Milestone</button></div>`;
+    }).join('')).join('') + `<button class="primary add" data-act="addGoal">Add a goal</button>`;
+  },
+
+  habits() {
+    const wk = ui.habitWeek, tk = dkey(today());
+    const label = `${addDays(wk, 0).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${addDays(wk, 6).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+    const nav = `<div class="row between" style="margin-bottom:12px"><button class="secondary" data-act="habitWeek" data-id="-1">‹</button>
+      <b>${label}</b><button class="secondary" data-act="habitWeek" data-id="1">›</button></div>`;
+    if (!S.habits.length) return nav + `<div class="card"><div class="empty">Small daily actions add up. Try things like "Read 20 minutes", "No phone in bed" or "10k steps".</div>
+      <button class="primary add" data-act="addHabit">Add a habit</button></div>`;
+    return nav + S.habits.map(h => {
+      const n = weekCount(h, wk), target = +h.target || 7;
+      return `<div class="card"><div class="row between tap" data-act="editHabit" data-id="${h.id}" style="margin-bottom:8px">
+        <b>${esc(h.name)}</b><span class="muted">${n}/${target} · 🔥 ${habitStreak(h)}</span></div>
+        <div class="week">${DAYS.map((d, i) => { const k = dkey(addDays(wk, i));
+          return `<button class="${h.days[k] ? 'on' : ''} ${k === tk ? 'today' : ''}" data-act="toggleHabitDay" data-id="${h.id}|${k}">${d}</button>`; }).join('')}</div>
+        ${bar(pct(n, target))}</div>`;
+    }).join('') + `<button class="primary add" data-act="addHabit">Add a habit</button>`;
+  },
+
+  money() {
+    const m = ui.month, mk = monthKey(m), tx = monthTx(mk);
+    const inc = tx.filter(x => x.type === 'income').reduce((a, x) => a + x.amount, 0);
+    const exp = tx.filter(x => x.type === 'expense').reduce((a, x) => a + x.amount, 0);
+    const limit = S.budget.categories.reduce((a, c) => a + (+c.limit || 0), 0);
+    const nav = `<div class="row between" style="margin-bottom:12px"><button class="secondary" data-act="month" data-id="-1">‹</button>
+      <b>${m.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</b><button class="secondary" data-act="month" data-id="1">›</button></div>`;
+    const summary = `<div class="card"><div class="grid2" style="gap:8px">
+      <div><div class="muted">Income</div><div class="big" style="font-size:22px;color:var(--accent)">${money(inc)}</div></div>
+      <div><div class="muted">Spent</div><div class="big" style="font-size:22px">${money(exp)}</div></div></div>
+      <div class="muted" style="margin-top:8px">${inc ? `Saved ${money(inc - exp)} (${pct(Math.max(0, inc - exp), inc)}% of income)` : ''}
+      ${limit ? `${inc ? ' · ' : ''}Budget left ${money(limit - exp)}` : ''}</div>
+      <div class="row" style="margin-top:10px"><button class="primary" style="flex:1" data-act="addTx" data-id="expense">+ Expense</button>
+      <button class="secondary" style="flex:1" data-act="addTx" data-id="income">+ Income</button></div></div>`;
+    const cats = `<div class="card"><h3>Budget by category</h3><ul class="list">${S.budget.categories.map(c => {
+      const s = tx.filter(x => x.type === 'expense' && x.catId === c.id).reduce((a, x) => a + x.amount, 0), l = +c.limit || 0;
+      return `<li class="tap" data-act="editCat" data-id="${c.id}"><div class="grow"><div class="row between"><span>${esc(c.name)}</span>
+        <span class="muted">${money(s)}${l ? ` / ${money(l)}` : ''}</span></div>${l ? bar(pct(s, l), s > l ? 'over' : '') : ''}</div></li>`;
+    }).join('')}</ul><button class="secondary add" data-act="addCat">+ Category</button>
+      <div class="muted" style="margin-top:8px">Tap a category to set its monthly limit.</div></div>`;
+    const sorted = [...tx].sort((a, b) => b.date.localeCompare(a.date));
+    const catName = id => (S.budget.categories.find(c => c.id === id) || {}).name || 'Uncategorized';
+    const list = `<div class="card"><h3>Transactions</h3>${sorted.length ? `<ul class="list">${sorted.map(x =>
+      `<li class="tap" data-act="editTx" data-id="${x.id}"><div class="grow"><div>${esc(x.note || (x.type === 'income' ? 'Income' : catName(x.catId)))}</div>
+       <div class="muted">${fmtDate(x.date)}${x.type === 'expense' ? ' · ' + esc(catName(x.catId)) : ''}</div></div>
+       <b style="color:${x.type === 'income' ? 'var(--accent)' : 'var(--text)'}">${x.type === 'income' ? '+' : '−'}${money(x.amount)}</b></li>`).join('')}</ul>`
+      : '<div class="empty">Nothing logged this month.</div>'}</div>`;
+    return nav + summary + cats + list;
+  },
+
+  fitness() {
+    const wk = monday(today()), thisWeek = workoutsInWeek(wk), goal = +S.settings.workoutsPerWeek || 0;
+    const mk = monthKey(today()), month = S.workouts.filter(w => w.date.startsWith(mk));
+    const mins = month.reduce((a, w) => a + (+w.minutes || 0), 0);
+    let streak = 0, w = goal ? monday(addDays(wk, -7)) : null;   // consecutive past weeks that hit the goal
+    while (w && workoutsInWeek(w).length >= goal) { streak++; w = addDays(w, -7); }
+    if (goal && thisWeek.length >= goal) streak++;
+    const byType = {}; month.forEach(x => byType[x.type] = (byType[x.type] || 0) + 1);
+    const recent = [...S.workouts].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30);
+    return `<div class="card"><div class="row between"><div><div class="muted">This week</div><div class="big">${thisWeek.length}/${goal}</div></div>
+        <div style="text-align:right"><div class="muted">Weeks on target</div><div class="big">🔥 ${streak}</div></div></div>${bar(pct(thisWeek.length, goal))}
+        <button class="primary add" style="margin-top:12px" data-act="addWorkout">Log a workout</button></div>
+      <div class="card"><h3>This month</h3><div class="row between"><span>${month.length} workouts</span><span>${Math.round(mins / 6) / 10} hours</span></div>
+        ${Object.keys(byType).length ? `<div class="row" style="flex-wrap:wrap;gap:6px;margin-top:8px">${Object.entries(byType).map(([t, n]) => `<span class="pill green">${esc(t)} × ${n}</span>`).join('')}</div>` : ''}</div>
+      <div class="card"><h3>Recent</h3>${recent.length ? `<ul class="list">${recent.map(x => `<li class="tap" data-act="editWorkout" data-id="${x.id}">
+        <div class="grow"><div class="title">${esc(x.type)}${x.minutes ? ` · ${x.minutes} min` : ''}</div>${x.notes ? `<div class="muted">${esc(x.notes)}</div>` : ''}</div>
+        <span class="muted">${fmtDate(x.date)}</span></li>`).join('')}</ul>` : '<div class="empty">No workouts logged yet.</div>'}</div>`;
+  },
+
+  books() {
+    const done = booksDoneThisYear().length, goal = +S.settings.bookGoal || 0;
+    const f = ui.bookFilter, list = S.books.filter(b => b.status === f);
+    if (f === 'done') list.sort((a, b) => (b.finished || '').localeCompare(a.finished || ''));
+    const labels = { reading: 'Reading', want: 'Want to read', done: 'Finished' };
+    return `<div class="card"><div class="row between"><div><div class="muted">${YEAR} reading goal</div><div class="big">${done}/${goal}</div></div>
+        <button class="primary" data-act="addBook">+ Book</button></div>${bar(pct(done, goal), 'blue')}</div>
+      <div class="seg">${Object.entries(labels).map(([k, l]) => `<button class="${k === f ? 'on' : ''}" data-act="bookFilter" data-id="${k}">${l} (${S.books.filter(b => b.status === k).length})</button>`).join('')}</div>
+      <div class="card">${list.length ? `<ul class="list">${list.map(b => `<li><div class="grow tap" data-act="editBook" data-id="${b.id}">
+          <div class="title">${esc(b.title)}</div><div class="muted">${esc(b.author || '')}${b.status === 'done' && b.finished ? ` · ${fmtDate(b.finished)}` : ''}${b.rating ? ` · ${'★'.repeat(b.rating)}` : ''}</div></div>
+          ${b.status === 'want' ? `<button class="secondary" data-act="bookStart" data-id="${b.id}">Start</button>` : ''}
+          ${b.status === 'reading' ? `<button class="secondary" data-act="bookFinish" data-id="${b.id}">Finished</button>` : ''}</li>`).join('')}</ul>`
+        : `<div class="empty">No books here yet.</div>`}</div>`;
+  },
+
+  settings() {
+    return `<div class="card"><h3>Yearly targets</h3><ul class="list">
+        <li class="tap" data-act="editTargets"><div class="grow">Books to read in ${YEAR}</div><b>${S.settings.bookGoal}</b></li>
+        <li class="tap" data-act="editTargets"><div class="grow">Workouts per week</div><b>${S.settings.workoutsPerWeek}</b></li></ul></div>
+      <div class="card"><h3>Backup</h3><div class="muted" style="margin-bottom:10px">Your data is stored only on this phone. Export a backup now and then (save it to Files or iCloud Drive) so you never lose it.</div>
+        <div class="row"><button class="primary" style="flex:1" data-act="export">Export backup</button>
+        <button class="secondary" style="flex:1" data-act="import">Import backup</button></div>
+        <input type="file" id="importFile" accept="application/json,.json" hidden></div>
+      <div class="card"><h3>Install on iPhone</h3><div class="muted">Open this page in Safari, tap the Share button, then “Add to Home Screen”. It will open full screen and work offline, like a regular app.</div></div>
+      <div class="card"><button class="danger" data-act="reset">Erase all data</button></div>`;
+  },
+};
+
+// ---------- actions ----------
+function findGoal(id) { return S.goals.find(g => g.id === id); }
+function goalForm(g) {
+  openForm({
+    title: g ? 'Edit goal' : 'New goal',
+    values: g || { area: 'Health' },
+    fields: [
+      { name: 'title', label: 'Goal', placeholder: 'Run a half marathon', required: true },
+      { name: 'area', label: 'Life area', type: 'select', options: AREAS },
+      { name: 'why', label: 'Why it matters', type: 'textarea', placeholder: 'What changes if you hit this?' },
+      { name: 'target', label: 'How you will measure it (optional)', placeholder: 'Finish under 2:00' },
+    ],
+    onSave(d) {
+      if (g) Object.assign(g, d);
+      else S.goals.push({ id: uid(), milestones: [], ...d });
+    },
+    onDelete: g ? () => { S.goals = S.goals.filter(x => x !== g); } : null,
+  });
+}
+function msForm(goalId, ms) {
+  const g = findGoal(goalId);
+  openForm({
+    title: ms ? 'Edit milestone' : 'New milestone',
+    values: ms || { quarter: quarterOf(today() < new Date(YEAR, 0, 1) ? new Date(YEAR, 0, 1) : today()) },
+    fields: [
+      { name: 'title', label: 'Milestone', placeholder: 'Run a 10k race', required: true },
+      { name: 'quarter', label: 'Quarter', type: 'select', options: [['Q1', 'Q1 (Jan–Mar)'], ['Q2', 'Q2 (Apr–Jun)'], ['Q3', 'Q3 (Jul–Sep)'], ['Q4', 'Q4 (Oct–Dec)']] },
+    ],
+    onSave(d) { if (ms) Object.assign(ms, d); else g.milestones.push({ id: uid(), done: false, ...d }); },
+    onDelete: ms ? () => { g.milestones = g.milestones.filter(x => x !== ms); } : null,
+  });
+}
+function habitForm(h) {
+  openForm({
+    title: h ? 'Edit habit' : 'New habit',
+    values: h || { target: 7 },
+    fields: [
+      { name: 'name', label: 'Habit', placeholder: 'Read 20 minutes', required: true },
+      { name: 'target', label: 'Days per week', type: 'select', options: [1, 2, 3, 4, 5, 6, 7] },
+    ],
+    onSave(d) { if (h) Object.assign(h, d); else S.habits.push({ id: uid(), days: {}, ...d }); },
+    onDelete: h ? () => { S.habits = S.habits.filter(x => x !== h); } : null,
+  });
+}
+function txForm(type, x) {
+  const catOpts = S.budget.categories.map(c => [c.id, c.name]);
+  openForm({
+    title: x ? 'Edit ' + x.type : (type === 'income' ? 'Add income' : 'Add expense'),
+    values: x || { date: dkey(today()), catId: catOpts[0] && catOpts[0][0] },
+    fields: [
+      { name: 'amount', label: 'Amount ($)', type: 'number', step: '0.01', required: true },
+      ...((x ? x.type : type) === 'expense' ? [{ name: 'catId', label: 'Category', type: 'select', options: catOpts }] : []),
+      { name: 'note', label: 'Note', placeholder: (x ? x.type : type) === 'income' ? 'Paycheck' : 'Trader Joe\'s' },
+      { name: 'date', label: 'Date', type: 'date', required: true },
+    ],
+    onSave(d) {
+      d.amount = Math.abs(parseFloat(d.amount)); if (!d.amount) return false;
+      if (x) Object.assign(x, d); else S.budget.tx.push({ id: uid(), type, ...d });
+    },
+    onDelete: x ? () => { S.budget.tx = S.budget.tx.filter(t => t !== x); } : null,
+  });
+}
+function catForm(c) {
+  openForm({
+    title: c ? 'Edit category' : 'New category',
+    values: c || {},
+    fields: [
+      { name: 'name', label: 'Category', required: true },
+      { name: 'limit', label: 'Monthly limit ($, 0 for none)', type: 'number', step: '1' },
+    ],
+    onSave(d) { d.limit = +d.limit || 0; if (c) Object.assign(c, d); else S.budget.categories.push({ id: uid(), ...d }); },
+    onDelete: c ? () => { S.budget.categories = S.budget.categories.filter(x => x !== c); } : null,
+  });
+}
+function workoutForm(w) {
+  openForm({
+    title: w ? 'Edit workout' : 'Log workout',
+    values: w || { date: dkey(today()), type: 'Strength', minutes: 45 },
+    fields: [
+      { name: 'type', label: 'Type', type: 'select', options: WORKOUT_TYPES },
+      { name: 'minutes', label: 'Minutes', type: 'number', step: '1' },
+      { name: 'date', label: 'Date', type: 'date', required: true },
+      { name: 'notes', label: 'Notes', type: 'textarea', placeholder: 'Squat 3×5 @ 185, felt strong' },
+    ],
+    onSave(d) { d.minutes = +d.minutes || 0; if (w) Object.assign(w, d); else S.workouts.push({ id: uid(), ...d }); },
+    onDelete: w ? () => { S.workouts = S.workouts.filter(x => x !== w); } : null,
+  });
+}
+function bookForm(b) {
+  openForm({
+    title: b ? 'Edit book' : 'Add book',
+    values: b || { status: ui.bookFilter },
+    fields: [
+      { name: 'title', label: 'Title', required: true },
+      { name: 'author', label: 'Author' },
+      { name: 'status', label: 'Status', type: 'select', options: [['want', 'Want to read'], ['reading', 'Reading'], ['done', 'Finished']] },
+      { name: 'finished', label: 'Finished on', type: 'date' },
+      { name: 'rating', label: 'Rating', type: 'scale', max: 5 },
+      { name: 'notes', label: 'Notes', type: 'textarea' },
+    ],
+    onSave(d) {
+      d.rating = +d.rating || 0;
+      if (d.status === 'done' && !d.finished) d.finished = dkey(today());
+      if (b) Object.assign(b, d); else S.books.push({ id: uid(), ...d });
+    },
+    onDelete: b ? () => { S.books = S.books.filter(x => x !== b); } : null,
+  });
+}
+function reviewForm(weekKey) {
+  const wk = weekKey || dkey(monday(today()));
+  const r = S.reviews.find(x => x.week === wk);
+  openForm({
+    title: `Check-in: week of ${fmtDate(wk)}`,
+    values: r || {},
+    fields: [
+      { name: 'score', label: 'How was this week? (1–10)', type: 'scale', max: 10 },
+      { name: 'wins', label: 'Wins', type: 'textarea', placeholder: 'What went well?' },
+      { name: 'lessons', label: 'What got in the way?', type: 'textarea' },
+      { name: 'focus', label: 'One focus for next week', placeholder: 'Meal prep Sunday' },
+    ],
+    onSave(d) {
+      d.score = +d.score; if (!d.score) { alert('Pick a score from 1 to 10.'); return false; }
+      if (r) Object.assign(r, d); else S.reviews.push({ week: wk, ...d });
+    },
+    onDelete: r ? () => { S.reviews = S.reviews.filter(x => x !== r); } : null,
+  });
+}
+
+const ACTIONS = {
+  goto: id => go(id),
+  addGoal: () => goalForm(),
+  editGoal: id => goalForm(findGoal(id)),
+  addMs: id => msForm(id),
+  editMs: ids => { const [g, m] = ids.split('|'); msForm(g, findGoal(g).milestones.find(x => x.id === m)); },
+  toggleMs: ids => { const [g, m] = ids.split('|'); const ms = findGoal(g).milestones.find(x => x.id === m); ms.done = !ms.done; save(); render(); },
+  addHabit: () => habitForm(),
+  editHabit: id => habitForm(S.habits.find(h => h.id === id)),
+  toggleHabit: id => { const h = S.habits.find(x => x.id === id), k = dkey(today()); h.days[k] ? delete h.days[k] : (h.days[k] = true); save(); render(); },
+  toggleHabitDay: ids => { const [id, k] = ids.split('|'); const h = S.habits.find(x => x.id === id); h.days[k] ? delete h.days[k] : (h.days[k] = true); save(); render(); },
+  habitWeek: dir => { ui.habitWeek = addDays(ui.habitWeek, 7 * +dir); render(); },
+  month: dir => { ui.month = new Date(ui.month.getFullYear(), ui.month.getMonth() + +dir, 1); render(); },
+  addTx: type => txForm(type),
+  editTx: id => { const x = S.budget.tx.find(t => t.id === id); txForm(x.type, x); },
+  addCat: () => catForm(),
+  editCat: id => catForm(S.budget.categories.find(c => c.id === id)),
+  addWorkout: () => workoutForm(),
+  editWorkout: id => workoutForm(S.workouts.find(w => w.id === id)),
+  addBook: () => bookForm(),
+  editBook: id => bookForm(S.books.find(b => b.id === id)),
+  bookFilter: f => { ui.bookFilter = f; render(); },
+  bookStart: id => { S.books.find(b => b.id === id).status = 'reading'; save(); render(); },
+  bookFinish: id => { const b = S.books.find(x => x.id === id); b.status = 'done'; b.finished = dkey(today()); save(); bookForm(b); },
+  review: wk => reviewForm(wk),
+  editTargets: () => openForm({
+    title: 'Yearly targets', values: S.settings,
+    fields: [
+      { name: 'bookGoal', label: `Books to read in ${YEAR}`, type: 'number', step: '1' },
+      { name: 'workoutsPerWeek', label: 'Workouts per week', type: 'number', step: '1' },
+    ],
+    onSave(d) { S.settings.bookGoal = +d.bookGoal || 0; S.settings.workoutsPerWeek = +d.workoutsPerWeek || 0; },
+  }),
+  async export() {
+    const name = `lifeos-backup-${dkey(today())}.json`;
+    const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
+    const file = new File([blob], name, { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: 'Life OS backup' }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  },
+  import() {
+    const input = document.getElementById('importFile');
+    input.onchange = async () => {
+      const f = input.files[0]; if (!f) return;
+      try {
+        const data = JSON.parse(await f.text());
+        if (!data || !Array.isArray(data.goals)) throw new Error('Not a Life OS backup');
+        if (!confirm('Replace everything on this phone with this backup?')) return;
+        S = Object.assign(defaults(), data); save(); go('home');
+      } catch (e) { alert('Could not import: ' + e.message); }
+    };
+    input.click();
+  },
+  reset() {
+    if (!confirm('Erase ALL goals, habits, money, workouts, books and check-ins on this phone?')) return;
+    S = defaults(); save(); go('home');
+  },
+};
+
+// ---------- boot ----------
+render();
+// Re-render when returning to the app (e.g. a new day began while it sat in the background).
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !modal.open) render(); });
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
+// Ask the browser not to evict our data.
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
