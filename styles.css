@@ -128,5 +128,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .cal-day i { display: flex; gap: 2px; height: 5px; }
 .cal-day em, .dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; }
 .dot { width: 7px; height: 7px; vertical-align: middle; }
-em.ev { background: var(--coral); } em.wo { background: var(--mist); } em.hb { background: #8fd3b0; }
+em.hb { background: #8fd3b0; } em.hp { background: transparent; box-shadow: inset 0 0 0 1.5px #8fd3b0; } em.wo { background: var(--mist); } em.sp { background: var(--coral); }
 .cal-day.sel em.wo { background: var(--graphite); }
+
+.log-sec { border-top: 1px solid var(--card2); margin-top: 10px; padding-top: 10px; }
+.log-title { font-weight: 700; font-size: 15px; margin-bottom: 2px; }
+.check:disabled { opacity: .35; }
