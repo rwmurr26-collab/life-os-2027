@@ -106,6 +106,11 @@ function openForm({ title, fields, values = {}, onSave, onDelete }) {
   modalSave = onSave; modalDelete = onDelete;
   document.getElementById('modalDelete').hidden = !onDelete;
   modal.showModal();
+  // Don't pop the keyboard: put focus on the sheet's title, not the first text field.
+  const t = document.getElementById('modalTitle');
+  t.focus({ preventScroll: true });
+  if (document.activeElement !== t && document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  modal.scrollTop = 0;
 }
 document.getElementById('modalBody').addEventListener('click', e => {
   const b = e.target.closest('.scale button'); if (!b) return;
@@ -120,6 +125,9 @@ document.getElementById('modalForm').addEventListener('submit', e => {
   save(); modal.close(); render();
 });
 document.getElementById('modalCancel').addEventListener('click', () => modal.close());
+document.getElementById('modalClose').addEventListener('click', () => modal.close());
+// Tapping the dimmed area above the sheet closes it.
+modal.addEventListener('click', e => { if (e.target === modal) modal.close(); });
 document.getElementById('modalDelete').addEventListener('click', () => {
   if (!confirm('Delete this?')) return;
   modalDelete(); save(); modal.close(); render();

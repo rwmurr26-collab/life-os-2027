@@ -33,7 +33,10 @@
 
   <dialog id="modal">
     <form id="modalForm" method="dialog">
-      <h2 id="modalTitle"></h2>
+      <div class="modal-head">
+        <h2 id="modalTitle" tabindex="-1" autofocus></h2>
+        <button type="button" id="modalClose" class="icon-btn" aria-label="Close">✕</button>
+      </div>
       <div id="modalBody"></div>
       <div class="modal-actions">
         <button type="button" id="modalDelete" class="danger" hidden>Delete</button>
